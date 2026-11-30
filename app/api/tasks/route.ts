@@ -5,6 +5,7 @@ import Task from '@/models/Task'
 import Project from '@/models/Project'
 import Employee from '@/models/Employee'
 import PrivateRating from '@/models/PrivateRating'
+import Reminder from '@/models/Reminder'
 import { getAuthUser, getTodayKolkata } from '@/lib/auth'
 import { normalizeEmployeeStatus } from '@/lib/employeeStatus'
 import { sendNotifications } from '@/lib/notifications'
@@ -44,7 +45,7 @@ export async function GET(req: Request) {
       const allowedEmployees = user.assignedEmployees || []
       const allowedProjects = user.assignedProjects || []
       query.$or = [
-        { assignedEmployeeIds: { $in: allowedEmployees } },
+        { assignedEmployeeIds: { $in: [...allowedEmployees, user._id.toString()] } },
         { projectId: { $in: allowedProjects } },
         { projectHeadId: user._id.toString() }
       ]
@@ -229,14 +230,10 @@ export async function POST(req: Request) {
         _id: { $in: requested },
         role: { $in: ['Employee', 'Project Head'] }
       }).select('_id firstName lastName role status assignedProjects')
-      const activeAssignees = employeeDocs.filter(emp => {
-        if (normalizeEmployeeStatus(emp.status) !== 'Active') return false
-        return emp.role !== 'Project Head' ||
-          (emp.assignedProjects || []).includes(project._id.toString())
-      })
+      const activeAssignees = employeeDocs.filter(emp => normalizeEmployeeStatus(emp.status) === 'Active')
       validAssignees = activeAssignees.map(emp => emp._id.toString())
       if (validAssignees.length !== requested.length || validAssignees.length === 0) {
-        return NextResponse.json({ error: 'Assign at least one active employee or Project Head authorized for this project.' }, { status: 400 })
+        return NextResponse.json({ error: 'Assign at least one active employee or Project Head.' }, { status: 400 })
       }
     } else if (user.role === 'Project Head') {
       const allowed = user.assignedEmployees || []
@@ -322,6 +319,45 @@ export async function POST(req: Request) {
             { _id: projectCoordinatorId },
             { $addToSet: { assignedProjects: project._id.toString() } }
           )
+        }
+        const assignedProjectHeadIds = mergedAssignees
+          .filter(emp => emp.role === 'Project Head')
+          .map(emp => emp._id.toString())
+        if (assignedProjectHeadIds.length > 0) {
+          await Employee.updateMany(
+            { _id: { $in: assignedProjectHeadIds } },
+            { $addToSet: { assignedProjects: project._id.toString() } }
+          )
+        }
+
+        if (reminderDate) {
+          const remDateKey = String(reminderDate).slice(0, 10)
+          if (/^\d{4}-\d{2}-\d{2}$/.test(remDateKey)) {
+            for (const empId of validAssignees) {
+              const emp = mergedAssignees.find(candidate => candidate._id.toString() === empId)
+              const empName = emp ? `${emp.firstName} ${emp.lastName}`.trim() : 'Assignee'
+              const existingRem = await Reminder.findOne({ taskId: existing._id.toString(), employeeId: empId, status: 'Pending' })
+              if (existingRem) {
+                existingRem.reminderDate = remDateKey
+                existingRem.taskTitle = existing.title
+                existingRem.message = `Reminder for '${existing.title}' (${reminderDate})`
+                await existingRem.save()
+              } else {
+                const countForDay = await Reminder.countDocuments({ employeeId: empId, reminderDate: remDateKey })
+                if (countForDay < 10) {
+                  await Reminder.create({
+                    taskId: existing._id.toString(),
+                    taskTitle: existing.title,
+                    employeeId: empId,
+                    employeeName: empName,
+                    reminderDate: remDateKey,
+                    message: `Reminder for '${existing.title}' (${reminderDate})`,
+                    status: 'Pending'
+                  })
+                }
+              }
+            }
+          }
         }
 
         const assignerName = `${user.firstName} ${user.lastName}`
@@ -417,6 +453,7 @@ export async function POST(req: Request) {
           dueDate,
           parentTaskId: newTask._id.toString(),
           parentTaskTitle: newTask.title,
+          projectHeadId: projectCoordinatorId,
           assigneeProgress: ensureAssigneeProgress(validAssignees, assigneeNames),
           comments: [{
             id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -437,6 +474,37 @@ export async function POST(req: Request) {
         { _id: projectCoordinatorId },
         { $addToSet: { assignedProjects: project._id.toString() } }
       )
+    }
+    const assignedProjectHeadIds = assignees
+      .filter(emp => emp.role === 'Project Head')
+      .map(emp => emp._id.toString())
+    if (assignedProjectHeadIds.length > 0) {
+      await Employee.updateMany(
+        { _id: { $in: assignedProjectHeadIds } },
+        { $addToSet: { assignedProjects: project._id.toString() } }
+      )
+    }
+
+    if (reminderDate) {
+      const remDateKey = String(reminderDate).slice(0, 10)
+      if (/^\d{4}-\d{2}-\d{2}$/.test(remDateKey)) {
+        for (const empId of validAssignees) {
+          const emp = assignees.find(candidate => candidate._id.toString() === empId)
+          const empName = emp ? `${emp.firstName} ${emp.lastName}`.trim() : 'Assignee'
+          const countForDay = await Reminder.countDocuments({ employeeId: empId, reminderDate: remDateKey })
+          if (countForDay < 10) {
+            await Reminder.create({
+              taskId: newTask._id.toString(),
+              taskTitle: newTask.title,
+              employeeId: empId,
+              employeeName: empName,
+              reminderDate: remDateKey,
+              message: `Reminder for '${newTask.title}' (${reminderDate})`,
+              status: 'Pending'
+            })
+          }
+        }
+      }
     }
 
     // Send Notifications

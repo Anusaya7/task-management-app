@@ -9,6 +9,8 @@ interface AuthContextType {
   loading: boolean;
   initError: boolean;
   retryAuth: () => Promise<void>;
+  refreshAuth: () => Promise<void>;
+  updateCurrentUser: (patch: Partial<User>) => void;
   login: (email: string, password: string) => Promise<{ success: boolean; user?: User; error?: string }>;
   logout: () => Promise<void>;
   isDirector: boolean;
@@ -199,6 +201,17 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   };
 
+  const updateCurrentUser = (patch: Partial<User>) => {
+    setUser(prev => {
+      if (!prev) return prev;
+      const next = { ...prev, ...patch };
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('user', JSON.stringify(next));
+      }
+      return next;
+    });
+  };
+
   const isDirector = user?.role === 'Director';
   const isProjectHead = user?.role === 'Project Head';
   const isEmployee = user?.role === 'Employee';
@@ -210,6 +223,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       loading,
       initError,
       retryAuth: () => checkAuth(true),
+      refreshAuth: () => checkAuth(false),
+      updateCurrentUser,
       login,
       logout,
       isDirector,

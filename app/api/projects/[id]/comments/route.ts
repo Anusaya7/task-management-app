@@ -12,6 +12,9 @@ export async function POST(
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
+    if (user.role !== 'Director') {
+      return NextResponse.json({ error: 'Forbidden: Only Director can add project remarks' }, { status: 403 })
+    }
 
     await dbConnect()
     

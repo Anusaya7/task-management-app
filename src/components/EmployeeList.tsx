@@ -38,7 +38,7 @@ const EmployeeList: React.FC<EmployeeListProps> = ({
   const [savingStatusEmployeeId, setSavingStatusEmployeeId] = useState<string | null>(null);
   const [statusDrafts, setStatusDrafts] = useState<Record<string, Employee['status']>>({});
   const [statusErrors, setStatusErrors] = useState<Record<string, string>>({});
-  const [directorStatusFilter, setDirectorStatusFilter] = useState<'Active' | 'Inactive' | 'all'>('all');
+  const [directorStatusFilter, setDirectorStatusFilter] = useState<'Active' | 'Absent' | 'Inactive' | 'all'>('all');
 
   const handleCreateEmployee = () => {
     setSelectedEmployee(null);
@@ -159,6 +159,7 @@ const EmployeeList: React.FC<EmployeeListProps> = ({
   if (canEditEmployee) {
     const statusFilters = [
       { value: 'Active', label: 'Active', className: 'bg-[#16A34A] hover:bg-[#13883f]' },
+      { value: 'Absent', label: 'Absent', className: 'bg-[#D97706] hover:bg-[#B45309]' },
       { value: 'Inactive', label: 'Inactive', className: 'bg-[#64748B] hover:bg-[#526176]' },
       { value: 'all', label: 'All', className: 'bg-[#3B82F6] hover:bg-[#2563EB]' }
     ] as const;
@@ -166,7 +167,7 @@ const EmployeeList: React.FC<EmployeeListProps> = ({
     return (
       <>
         <section className="space-y-4 pt-11" aria-label="Director employee board">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-[9px]">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-[9px]">
             {statusFilters.map(filter => (
               <button
                 key={filter.value}
@@ -203,7 +204,7 @@ const EmployeeList: React.FC<EmployeeListProps> = ({
                   const employeeName = `${employee.firstName} ${employee.lastName}`.trim();
                   const status = employee.status || 'Active';
                   const selectedStatus = statusDrafts[employeeId] ||
-                    (status === 'Active' || status === 'Inactive' ? status : '');
+                    (status === 'Active' || status === 'Absent' || status === 'Inactive' ? status : 'Active');
 
                   return (
                     <tr
@@ -227,8 +228,8 @@ const EmployeeList: React.FC<EmployeeListProps> = ({
                               : undefined}
                             className="w-full appearance-none cursor-pointer bg-transparent px-2 py-1.5 pr-7 text-[#1E293B] outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-wait disabled:opacity-50"
                           >
-                            {!selectedStatus && <option value="" disabled>Select status</option>}
                             <option value="Active">Active</option>
+                            <option value="Absent" disabled={shouldPreventDirectorDeactivation(employee)}>Absent</option>
                             <option value="Inactive" disabled={shouldPreventDirectorDeactivation(employee)}>Inactive</option>
                           </select>
                           <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-blue-700" />

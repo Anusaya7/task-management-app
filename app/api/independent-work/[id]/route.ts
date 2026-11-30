@@ -8,6 +8,11 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
+    const user = await getAuthUser(request)
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
     await dbConnect()
     
     const work = await IndependentWork.findById(params.id)
@@ -17,6 +22,16 @@ export async function GET(
         { message: 'Independent work entry not found' },
         { status: 404 }
       )
+    }
+
+    if (user.role === 'Employee' && work.employeeId !== user._id.toString()) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+    if (user.role === 'Project Head') {
+      const allowed = [...(user.assignedEmployees || []), user._id.toString()]
+      if (!allowed.includes(work.employeeId)) {
+        return NextResponse.json({ error: 'Forbidden: Outside assigned scope' }, { status: 403 })
+      }
     }
     
     const workObj = work.toObject()
@@ -49,10 +64,32 @@ export async function PUT(
   { params }: { params: { id: string } }
 ) {
   try {
+    const user = await getAuthUser(request)
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
     await dbConnect()
+
+    const existing = await IndependentWork.findById(params.id)
+    if (!existing) {
+      return NextResponse.json(
+        { message: 'Independent work entry not found' },
+        { status: 404 }
+      )
+    }
+    if (user.role === 'Employee' && existing.employeeId !== user._id.toString()) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+    if (user.role === 'Project Head') {
+      const allowed = [...(user.assignedEmployees || []), user._id.toString()]
+      if (!allowed.includes(existing.employeeId)) {
+        return NextResponse.json({ error: 'Forbidden: Outside assigned scope' }, { status: 403 })
+      }
+    }
     
     const body = await request.json()
-    const { id, _id, createdAt, ...updateData } = body
+    const { id, _id, createdAt, employeeId: _ignoredEmpId, ...updateData } = body
     
     // Update updatedAt field
     updateData.updatedAt = new Date()
@@ -114,6 +151,12 @@ export async function DELETE(
 
     if (user.role === 'Employee' && existing.employeeId !== user._id.toString()) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+    if (user.role === 'Project Head') {
+      const allowed = [...(user.assignedEmployees || []), user._id.toString()]
+      if (!allowed.includes(existing.employeeId)) {
+        return NextResponse.json({ error: 'Forbidden: Outside assigned scope' }, { status: 403 })
+      }
     }
 
     const work = await IndependentWork.findByIdAndDelete(params.id)

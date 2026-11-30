@@ -26,6 +26,12 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
     if (reminder.employeeId !== user._id.toString() && user.role === 'Employee') {
       return NextResponse.json({ error: 'Forbidden: You can only reply to your own reminders' }, { status: 403 })
     }
+    if (user.role === 'Project Head') {
+      const allowed = [...(user.assignedEmployees || []), user._id.toString()]
+      if (!allowed.includes(reminder.employeeId)) {
+        return NextResponse.json({ error: 'Forbidden: Reminder outside assigned scope' }, { status: 403 })
+      }
+    }
 
     const today = getTodayKolkata()
 

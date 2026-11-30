@@ -3,6 +3,7 @@
 import React, { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '../contexts/AuthContext'
+import { DEMO_PASSWORD } from '../../lib/demoAccounts'
 import {
   Mail,
   Lock,
@@ -86,7 +87,7 @@ const Login: React.FC = () => {
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Unable to create local demo accounts.')
 
-      const result = await login('director@company.com', 'password')
+      const result = await login('director@company.com', DEMO_PASSWORD)
       if (!result.success) throw new Error(result.error || 'Demo accounts created, but Director sign-in failed.')
       router.push('/director')
     } catch (err) {
@@ -420,9 +421,9 @@ const Login: React.FC = () => {
                 {isInitialDirectorSetup && demoAccountsAvailable && (
                   <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-xs text-indigo-900">
                     <p className="font-bold">Local demo sign-in (development only)</p>
-                    <p>Director: director@company.com / password</p>
-                    <p>Project Head: projecthead@company.com / password</p>
-                    <p>Employee: employee@company.com / password</p>
+                    <p>Director: director@company.com / {DEMO_PASSWORD}</p>
+                    <p>Project Head: projecthead@company.com / {DEMO_PASSWORD}</p>
+                    <p>Employee: employee@company.com / {DEMO_PASSWORD}</p>
                     <button
                       type="button"
                       onClick={() => void handleCreateDemoAccounts()}

@@ -1,12 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server'
 import dbConnect from '../../../lib/mongodb'
 import IndependentWork from '../../../models/IndependentWork'
+import { getAuthUser } from '../../../lib/auth'
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    const user = await getAuthUser(request)
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
     await dbConnect()
-    
-    const independentWork = await IndependentWork.find().sort({ date: -1, createdAt: -1 })
+
+    const query: Record<string, unknown> = {}
+    if (user.role === 'Employee') {
+      query.employeeId = user._id.toString()
+    } else if (user.role === 'Project Head') {
+      const allowed = [...(user.assignedEmployees || []), user._id.toString()]
+      query.employeeId = { $in: allowed }
+    }
+
+    const independentWork = await IndependentWork.find(query).sort({ date: -1, createdAt: -1 })
     
     // Normalize the data structure for frontend compatibility
     const normalizedWork = independentWork.map(work => {
@@ -38,13 +52,32 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
+    const user = await getAuthUser(request)
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
     await dbConnect()
     
     const body = await request.json()
-    console.log('Received independent work data:', JSON.stringify(body, null, 2))
     
     // Remove id and _id for new entries to let MongoDB auto-generate them
     const { id, _id, createdAt, updatedAt, ...workData } = body
+    if (user.role === 'Employee') {
+      workData.employeeId = user._id.toString()
+      workData.employeeName = `${user.firstName} ${user.lastName}`.trim()
+    } else if (user.role === 'Project Head') {
+      const targetEmpId = String(workData.employeeId || user._id.toString())
+      const allowed = [...(user.assignedEmployees || []), user._id.toString()]
+      if (!allowed.includes(targetEmpId)) {
+        return NextResponse.json({ error: 'Forbidden: Employee outside assigned scope' }, { status: 403 })
+      }
+      workData.employeeId = targetEmpId
+      workData.employeeName = workData.employeeName || `${user.firstName} ${user.lastName}`.trim()
+    } else {
+      workData.employeeId = workData.employeeId || user._id.toString()
+      workData.employeeName = workData.employeeName || `${user.firstName} ${user.lastName}`.trim()
+    }
     
     // Validate required fields
     const requiredFields = ['employeeId', 'employeeName', 'date', 'workDescription', 'category', 'timeSpent']

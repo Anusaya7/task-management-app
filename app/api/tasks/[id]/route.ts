@@ -11,7 +11,7 @@ import Reminder from '@/models/Reminder'
 import TaskHistory from '@/models/TaskHistory'
 import TaskAssignmentHistory from '@/models/TaskAssignmentHistory'
 import { ensureTaskCodes } from '@/lib/hierarchyCodes'
-import { getAuthUser } from '@/lib/auth'
+import { getAuthUser, getTodayKolkata } from '@/lib/auth'
 import { ensureAssigneeProgress, serializeTaskWithAssignees } from '@/lib/assigneeProgress'
 import { normalizeEmployeeStatus } from '@/lib/employeeStatus'
 import { sendNotifications } from '@/lib/notifications'
@@ -39,9 +39,10 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     if (user.role === 'Project Head') {
       const allowedEmps = user.assignedEmployees || []
       const allowedProjs = user.assignedProjects || []
-      const isAllowed = (task.assignedEmployeeIds || []).some(id => allowedEmps.includes(id)) ||
+      const isAllowed = (task.assignedEmployeeIds || []).some(id => allowedEmps.includes(id) || id === user._id.toString()) ||
                         allowedProjs.includes(task.projectId) ||
-                        task.projectHeadId === user._id.toString()
+                        task.projectHeadId === user._id.toString() ||
+                        task.assignedById === user._id.toString()
       if (!isAllowed) {
         return NextResponse.json({ error: 'Forbidden: Task outside assigned scope' }, { status: 403 })
       }
@@ -84,15 +85,17 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
     if (user.role === 'Project Head') {
       const allowedEmps = user.assignedEmployees || []
       const allowedProjs = user.assignedProjects || []
-      const isAllowed = (task.assignedEmployeeIds || []).some(id => allowedEmps.includes(id)) ||
+      const isAllowed = (task.assignedEmployeeIds || []).some(id => allowedEmps.includes(id) || id === user._id.toString()) ||
                         allowedProjs.includes(task.projectId) ||
-                        task.projectHeadId === user._id.toString()
+                        task.projectHeadId === user._id.toString() ||
+                        task.assignedById === user._id.toString()
       if (!isAllowed) {
         return NextResponse.json({ error: 'Forbidden: Task outside assigned scope' }, { status: 403 })
       }
     }
 
     const body = await req.json()
+    const previousStatus = task.status
     const nextComment = typeof body.nextComment === 'string' ? body.nextComment.trim() : ''
     if (body.nextComment !== undefined && !nextComment) {
       return NextResponse.json({ error: 'Comment cannot be empty.' }, { status: 400 })
@@ -136,7 +139,9 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       task.assignedById === user._id.toString() &&
       task.assignedEmployeeIds.length === 1 &&
       task.assignedEmployeeIds[0] === user._id.toString()
-    if (user.role === 'Director' && !isDirectorPersonalTask) {
+    const isStatusRestoreOnly = previousStatus === 'Completed' &&
+      (body.status === 'In Progress' || body.status === 'Pending')
+    if (user.role === 'Director' && !isDirectorPersonalTask && !task.parentTaskId && !isStatusRestoreOnly) {
       const requestedCoordinatorId = body.projectHeadId ?? task.projectHeadId
       if (
         typeof requestedCoordinatorId !== 'string' ||
@@ -155,8 +160,42 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
         return NextResponse.json({ error: 'Select an active Project Co-ordinator.' }, { status: 400 })
       }
       task.projectHeadId = coordinator._id.toString()
+    } else if (user.role === 'Director' && typeof body.projectHeadId === 'string' && /^[a-f\d]{24}$/i.test(body.projectHeadId)) {
+      const coordinator = await Employee.findOne({
+        _id: body.projectHeadId,
+        role: 'Project Head'
+      }).select('_id status')
+      if (coordinator && normalizeEmployeeStatus(coordinator.status) === 'Active') {
+        task.projectHeadId = coordinator._id.toString()
+      }
     }
     if (body.priority) task.priority = body.priority
+    if (typeof body.status === 'string') {
+      const allowedUpdateStatuses = [
+        'Pending',
+        'In Progress',
+        'Pending Approval',
+        'Carried Forward',
+        'Reassigned',
+        'Not Updated',
+        'Not Replied',
+        'Revision Required'
+      ]
+      if (allowedUpdateStatuses.includes(body.status)) {
+        task.status = body.status
+        if (previousStatus === 'Completed' && (body.status === 'In Progress' || body.status === 'Pending')) {
+          task.approvalDate = undefined
+          task.approvedBy = undefined
+          task.approvalRemarks = undefined
+          if (Array.isArray(task.assigneeProgress)) {
+            task.assigneeProgress = task.assigneeProgress.map(item => ({
+              ...item,
+              status: body.status
+            }))
+          }
+        }
+      }
+    }
     if (Array.isArray(body.assignedEmployeeIds) && body.assignedEmployeeIds.length > 0) {
       if (user.role === 'Project Head') {
         const allowed = user.assignedEmployees || []
@@ -175,15 +214,22 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       if (user.role === 'Director') {
         const validAssignees = assignees.filter(employee =>
           ['Employee', 'Project Head'].includes(employee.role) &&
-          normalizeEmployeeStatus(employee.status) === 'Active' &&
-          (employee.role !== 'Project Head' ||
-            (employee.assignedProjects || []).includes(task.projectId))
+          normalizeEmployeeStatus(employee.status) === 'Active'
         )
         if (validAssignees.length !== task.assignedEmployeeIds.length || validAssignees.length === 0) {
-          return NextResponse.json({ error: 'Assign active employees or Project Heads authorized for this project.' }, { status: 400 })
+          return NextResponse.json({ error: 'Assign active employees or Project Heads.' }, { status: 400 })
         }
         task.assignedEmployeeIds = validAssignees.map(employee => employee._id.toString())
         task.assignedEmployeeNames = validAssignees.map(employee => `${employee.firstName} ${employee.lastName}`)
+        const assignedPhIds = validAssignees
+          .filter(emp => emp.role === 'Project Head')
+          .map(emp => emp._id.toString())
+        if (assignedPhIds.length > 0) {
+          await Employee.updateMany(
+            { _id: { $in: assignedPhIds } },
+            { $addToSet: { assignedProjects: task.projectId } }
+          )
+        }
       } else {
         task.assignedEmployeeNames = assignees.map(e => `${e.firstName} ${e.lastName}`)
       }
@@ -237,6 +283,49 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
     if (projectMoved || parentMoved) task.taskCode = undefined
     task.updatedAt = new Date()
     await task.save()
+    if (previousStatus === 'Completed' && task.status !== 'Completed') {
+      await TaskHistory.create({
+        taskId: task._id.toString(),
+        date: getTodayKolkata(),
+        employeeId: user._id.toString(),
+        employeeName: `${user.firstName} ${user.lastName}`.trim(),
+        role: user.role,
+        action: 'Shifted Back to Dashboard',
+        remark: nextComment || `Task shifted back to Dashboard (${task.status})`,
+        workDone: task.workDone || 0,
+        status: task.status
+      })
+    }
+    if (body.reminderDate !== undefined && task.reminderDate) {
+      const remDateKey = String(task.reminderDate).slice(0, 10)
+      if (/^\d{4}-\d{2}-\d{2}$/.test(remDateKey)) {
+        const assigneeEmployees = await Employee.find({ _id: { $in: task.assignedEmployeeIds || [] } }).select('_id firstName lastName')
+        for (const empId of task.assignedEmployeeIds || []) {
+          const emp = assigneeEmployees.find(candidate => candidate._id.toString() === empId)
+          const empName = emp ? `${emp.firstName} ${emp.lastName}`.trim() : 'Assignee'
+          const existingRem = await Reminder.findOne({ taskId: task._id.toString(), employeeId: empId, status: 'Pending' })
+          if (existingRem) {
+            existingRem.reminderDate = remDateKey
+            existingRem.taskTitle = task.title
+            existingRem.message = `Reminder for '${task.title}' (${task.reminderDate})`
+            await existingRem.save()
+          } else {
+            const countForDay = await Reminder.countDocuments({ employeeId: empId, reminderDate: remDateKey })
+            if (countForDay < 10) {
+              await Reminder.create({
+                taskId: task._id.toString(),
+                taskTitle: task.title,
+                employeeId: empId,
+                employeeName: empName,
+                reminderDate: remDateKey,
+                message: `Reminder for '${task.title}' (${task.reminderDate})`,
+                status: 'Pending'
+              })
+            }
+          }
+        }
+      }
+    }
     if (user.role === 'Director' && task.projectHeadId) {
       await Employee.updateOne(
         { _id: task.projectHeadId },
@@ -246,11 +335,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
 
     if (user.role === 'Director' || user.role === 'Project Head') {
       const openFlags = await Flag.find({ taskId: task._id.toString(), status: 'Open' })
-      const visibleOpenFlags = user.role === 'Project Head'
-        ? openFlags.filter(flag =>
-            (user.assignedEmployees || []).includes(flag.employeeId) || flag.employeeId === user._id.toString()
-          )
-        : openFlags
+      const visibleOpenFlags = openFlags
       const resolvedBy = `${user.firstName} ${user.lastName}`.trim()
       for (const flag of visibleOpenFlags) {
         flag.status = 'Resolved'
@@ -327,14 +412,26 @@ export async function DELETE(req: Request, { params }: { params: { id: string } 
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    if (user.role !== 'Director') {
-      return NextResponse.json({ error: 'Forbidden: Only Director can delete tasks' }, { status: 403 })
+    if (user.role === 'Employee') {
+      return NextResponse.json({ error: 'Forbidden: Employees cannot delete tasks' }, { status: 403 })
     }
 
     await connectToDatabase()
-    const task = await Task.findById(params.id).select('_id')
+    const task = await Task.findById(params.id).select('_id assignedEmployeeIds projectId projectHeadId assignedById')
     if (!task) {
       return NextResponse.json({ error: 'Task not found' }, { status: 404 })
+    }
+
+    if (user.role === 'Project Head') {
+      const allowedEmps = user.assignedEmployees || []
+      const allowedProjs = user.assignedProjects || []
+      const isAllowed = (task.assignedEmployeeIds || []).some((id: string) => allowedEmps.includes(id) || id === user._id.toString()) ||
+                        allowedProjs.includes(task.projectId) ||
+                        task.projectHeadId === user._id.toString() ||
+                        task.assignedById === user._id.toString()
+      if (!isAllowed) {
+        return NextResponse.json({ error: 'Forbidden: Task outside assigned scope' }, { status: 403 })
+      }
     }
 
     const taskId = task._id.toString()

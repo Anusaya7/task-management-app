@@ -29,9 +29,11 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
     if (user.role === 'Project Head') {
       const allowedEmps = user.assignedEmployees || []
       const allowedProjs = user.assignedProjects || []
-      const isAllowed = (task.assignedEmployeeIds || []).some((id: string) => allowedEmps.includes(id)) ||
+      const myId = user._id.toString()
+      const isAllowed = (task.assignedEmployeeIds || []).some((id: string) => id === myId || allowedEmps.includes(id)) ||
                         allowedProjs.includes(task.projectId) ||
-                        task.projectHeadId === user._id.toString()
+                        task.projectHeadId === myId ||
+                        task.assignedById === myId
       if (!isAllowed) {
         return NextResponse.json({ error: 'Forbidden: Task outside assigned scope' }, { status: 403 })
       }

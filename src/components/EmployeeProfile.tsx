@@ -16,11 +16,14 @@ import {
   RefreshCw,
   AlertCircle,
   Inbox,
-  Check
+  Check,
+  Edit2,
+  Save,
+  X
 } from 'lucide-react'
 import { Employee } from '../types'
 import { useAuth } from '../contexts/AuthContext'
-import { getEmployeeById } from '../services/employeeService'
+import { getEmployeeById, updateEmployee } from '../services/employeeService'
 
 interface WorkSummaryStats {
   assigned: number
@@ -30,7 +33,7 @@ interface WorkSummaryStats {
 }
 
 const EmployeeProfile: React.FC = () => {
-  const { user } = useAuth()
+  const { user, updateCurrentUser, refreshAuth } = useAuth()
   const [employee, setEmployee] = useState<Employee | null>(null)
   const [workStats, setWorkStats] = useState<WorkSummaryStats>({
     assigned: 0,
@@ -42,6 +45,30 @@ const EmployeeProfile: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false)
   const [error, setError] = useState<string>('')
+  const [isEditing, setIsEditing] = useState<boolean>(false)
+  const [saving, setSaving] = useState<boolean>(false)
+  const [saveMessage, setSaveMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [formData, setFormData] = useState({
+    firstName: '',
+    lastName: '',
+    email: '',
+    phone: '',
+    position: '',
+    newPassword: '',
+    confirmPassword: ''
+  })
+
+  const syncFormFromEmployee = (emp: Employee | null) => {
+    setFormData({
+      firstName: emp?.firstName || user?.name?.split(' ')[0] || '',
+      lastName: emp?.lastName || user?.name?.split(' ').slice(1).join(' ') || '',
+      email: emp?.email || user?.email || '',
+      phone: emp?.phone || '',
+      position: emp?.position || '',
+      newPassword: '',
+      confirmPassword: ''
+    })
+  }
 
   const loadProfileData = async (showRefreshSpinner = false) => {
     if (!user?.id) {
@@ -55,11 +82,10 @@ const EmployeeProfile: React.FC = () => {
     }
 
     try {
-      // 1. Load Employee Record
       const empData = await getEmployeeById(user.id, user.email)
       setEmployee(empData)
+      syncFormFromEmployee(empData)
 
-      // 2. Fetch Tasks for authentic work summary metrics
       const tasksRes = await fetch('/api/tasks')
       if (tasksRes.ok) {
         const tasks = await tasksRes.json()
@@ -78,7 +104,6 @@ const EmployeeProfile: React.FC = () => {
         }
       }
 
-      // 3. Fetch Notification unread count
       const notifRes = await fetch('/api/notifications')
       if (notifRes.ok) {
         const notifData = await notifRes.json()
@@ -98,6 +123,62 @@ const EmployeeProfile: React.FC = () => {
   useEffect(() => {
     loadProfileData()
   }, [user?.id])
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaveMessage(null)
+
+    if (!formData.firstName.trim() || !formData.email.trim()) {
+      setSaveMessage({ type: 'error', text: 'First Name and Email are required.' })
+      return
+    }
+    if (formData.newPassword && formData.newPassword.length < 6) {
+      setSaveMessage({ type: 'error', text: 'New password must be at least 6 characters.' })
+      return
+    }
+    if (formData.newPassword !== formData.confirmPassword) {
+      setSaveMessage({ type: 'error', text: 'New password and confirmation do not match.' })
+      return
+    }
+
+    const targetId = employee?._id || employee?.id || user?.id
+    if (!targetId) {
+      setSaveMessage({ type: 'error', text: 'Unable to determine account ID.' })
+      return
+    }
+
+    setSaving(true)
+    try {
+      const payload: Partial<Employee> & { newPassword?: string } = {
+        firstName: formData.firstName.trim(),
+        lastName: formData.lastName.trim(),
+        email: formData.email.trim(),
+        phone: formData.phone.trim(),
+        position: formData.position.trim()
+      }
+      if (formData.newPassword) {
+        payload.newPassword = formData.newPassword
+      }
+
+      const updated = await updateEmployee(targetId, payload, user?.email)
+      setEmployee(updated)
+      syncFormFromEmployee(updated)
+      updateCurrentUser({
+        name: `${updated.firstName} ${updated.lastName || ''}`.trim(),
+        email: updated.email || user?.email
+      })
+      await refreshAuth()
+      setIsEditing(false)
+      setSaveMessage({ type: 'success', text: 'Profile updated successfully!' })
+    } catch (err: any) {
+      setSaveMessage({
+        type: 'error',
+        text: err.response?.data?.error || err.response?.data?.message || err.message || 'Failed to update profile.'
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
 
   // Get Initials for Avatar
   const getInitials = (firstName?: string, lastName?: string): string => {
@@ -164,11 +245,12 @@ const EmployeeProfile: React.FC = () => {
   }
 
   const displayName = employee
-    ? `${employee.firstName} ${employee.lastName}`
+    ? `${employee.firstName} ${employee.lastName || ''}`.trim()
     : user?.name || 'Employee'
   const displayRole = employee?.role || user?.role || 'Employee'
   const displayEmail = employee?.email || user?.email || 'N/A'
   const displayPhone = employee?.phone || 'N/A'
+  const displayPosition = employee?.position || 'Staff Member'
   const initials = getInitials(employee?.firstName, employee?.lastName)
   const empId = formatEmployeeId(employee?._id || employee?.id || user?.id)
   const status = employee?.status || 'Active'
@@ -188,7 +270,7 @@ const EmployeeProfile: React.FC = () => {
               <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-gradient-to-br from-blue-600 to-indigo-700 border-4 border-white/10 shadow-lg flex items-center justify-center text-white text-2xl sm:text-3xl font-extrabold tracking-wider">
                 {initials}
               </div>
-              <span className="absolute bottom-1 right-1 w-4 h-4 bg-emerald-500 border-2 border-[#0B1428] rounded-full" title="Active"></span>
+              <span className="absolute bottom-1 right-1 w-4 h-4 bg-emerald-500 border-2 border-[#0B1428] rounded-full" title={status}></span>
             </div>
 
             {/* Profile Core Details */}
@@ -218,8 +300,20 @@ const EmployeeProfile: React.FC = () => {
             </div>
           </div>
 
-          {/* Quick Refresh / Status Action */}
-          <div className="flex items-center gap-3 w-full md:w-auto justify-end pt-4 md:pt-0 border-t md:border-t-0 border-slate-800">
+          {/* Quick Edit & Refresh Actions */}
+          <div className="flex flex-wrap items-center gap-3 w-full md:w-auto justify-end pt-4 md:pt-0 border-t md:border-t-0 border-slate-800">
+            <button
+              type="button"
+              onClick={() => {
+                setSaveMessage(null)
+                syncFormFromEmployee(employee)
+                setIsEditing(prev => !prev)
+              }}
+              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+            >
+              <Edit2 size={14} />
+              <span>{isEditing ? 'Close Editor' : 'Edit Profile'}</span>
+            </button>
             <button
               onClick={() => loadProfileData(true)}
               disabled={isRefreshing}
@@ -232,6 +326,172 @@ const EmployeeProfile: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {saveMessage && (
+        <div
+          role="status"
+          className={`rounded-2xl border px-4 py-3 text-xs font-semibold flex items-center justify-between ${
+            saveMessage.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <span>{saveMessage.text}</span>
+          <button
+            type="button"
+            onClick={() => setSaveMessage(null)}
+            aria-label="Dismiss message"
+            className="text-current opacity-70 hover:opacity-100"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {isEditing && (
+        <form
+          onSubmit={handleSaveProfile}
+          className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4"
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-[#0B1428]">Edit Profile Details</h2>
+              <p className="text-xs text-slate-500">Update your personal contact information or password.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIsEditing(false)
+                syncFormFromEmployee(employee)
+              }}
+              className="text-slate-400 hover:text-slate-600"
+              aria-label="Cancel edit"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+            <div>
+              <label htmlFor="emp-first-name" className="block font-bold text-slate-600 mb-1">
+                First Name *
+              </label>
+              <input
+                id="emp-first-name"
+                type="text"
+                required
+                value={formData.firstName}
+                onChange={e => setFormData(prev => ({ ...prev, firstName: e.target.value }))}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="emp-last-name" className="block font-bold text-slate-600 mb-1">
+                Last Name
+              </label>
+              <input
+                id="emp-last-name"
+                type="text"
+                value={formData.lastName}
+                onChange={e => setFormData(prev => ({ ...prev, lastName: e.target.value }))}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="emp-email" className="block font-bold text-slate-600 mb-1">
+                Email Address *
+              </label>
+              <input
+                id="emp-email"
+                type="email"
+                required
+                value={formData.email}
+                onChange={e => setFormData(prev => ({ ...prev, email: e.target.value }))}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="emp-phone" className="block font-bold text-slate-600 mb-1">
+                Phone Number
+              </label>
+              <input
+                id="emp-phone"
+                type="tel"
+                value={formData.phone}
+                onChange={e => setFormData(prev => ({ ...prev, phone: e.target.value }))}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="emp-position" className="block font-bold text-slate-600 mb-1">
+                Designation
+              </label>
+              <input
+                id="emp-position"
+                type="text"
+                value={formData.position}
+                onChange={e => setFormData(prev => ({ ...prev, position: e.target.value }))}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="emp-new-password" className="block font-bold text-slate-600 mb-1">
+                  New Password (optional)
+                </label>
+                <input
+                  id="emp-new-password"
+                  type="password"
+                  minLength={6}
+                  placeholder="Min 6 chars"
+                  value={formData.newPassword}
+                  onChange={e => setFormData(prev => ({ ...prev, newPassword: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="emp-confirm-password" className="block font-bold text-slate-600 mb-1">
+                  Confirm Password
+                </label>
+                <input
+                  id="emp-confirm-password"
+                  type="password"
+                  placeholder="Repeat password"
+                  value={formData.confirmPassword}
+                  onChange={e => setFormData(prev => ({ ...prev, confirmPassword: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => {
+                setIsEditing(false)
+                syncFormFromEmployee(employee)
+              }}
+              className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Save size={14} />
+              <span>{saving ? 'Saving...' : 'Save Changes'}</span>
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* 2. EMPLOYEE WORK SUMMARY */}
       <div className="space-y-4">
@@ -381,8 +641,13 @@ const EmployeeProfile: React.FC = () => {
             </div>
 
             <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
+              <span className="text-slate-500 font-bold">Designation</span>
+              <span className="font-bold text-[#0F172A]">{displayPosition}</span>
+            </div>
+
+            <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
               <span className="text-slate-500 font-bold">Department</span>
-              <span className="font-bold text-[#0F172A]">KORALS DESIGN</span>
+              <span className="font-bold text-[#0F172A]">{employee?.department || 'KORALS DESIGN'}</span>
             </div>
 
             <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">

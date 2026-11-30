@@ -12,6 +12,8 @@ export interface IEmployee extends Document {
   department?: string
   joiningDate?: string
   dateOfBirth?: string
+  username?: string
+  profilePicture?: string
   assignedProjects?: string[]
   assignedEmployees?: string[]
   createdAt: Date
@@ -40,6 +42,8 @@ const employeeSchema = new Schema<IEmployee>({
   department: { type: String, default: '' },
   joiningDate: { type: String, default: '' },
   dateOfBirth: { type: String, default: '' },
+  username: { type: String, default: '' },
+  profilePicture: { type: String, default: '' },
   assignedProjects: [{ type: String }],
   assignedEmployees: [{ type: String }],
   createdAt: { type: Date, default: Date.now },

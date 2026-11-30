@@ -7,7 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { getEmployeeById, updateEmployee, createEmployee } from '../services/employeeService';
 
 const DirectorProfile: React.FC = () => {
-  const { user, login } = useAuth();
+  const { user, updateCurrentUser, refreshAuth } = useAuth();
   const [employee, setEmployee] = useState<Employee | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
@@ -158,8 +158,8 @@ const DirectorProfile: React.FC = () => {
       return;
     }
 
-    if (!formData.firstName || !formData.lastName || !formData.email || !formData.phone || !formData.position) {
-      window.alert('Please fill in all required fields (First Name, Last Name, Email, Phone, and Designation)');
+    if (!formData.firstName?.trim() || !formData.email?.trim() || !formData.phone?.trim() || !formData.position?.trim()) {
+      window.alert('Please fill in all required fields (First Name, Email, Phone, and Designation)');
       return;
     }
 
@@ -211,16 +211,12 @@ const DirectorProfile: React.FC = () => {
       setIsFallbackData(false); // Reset fallback flag since we now have a real employee record
       setIsEditing(false);
       
-      // Update user in context if name or email changed
-      if (formData.firstName && formData.lastName) {
-        const updatedUser = {
-          ...user!,
-          name: `${formData.firstName} ${formData.lastName}`,
-          email: formData.email || user!.email
-        };
-        localStorage.setItem('user', JSON.stringify(updatedUser));
-        // Note: We can't directly update the context user, but the next login will reflect changes
-      }
+      // Update user in context & refresh auth session
+      updateCurrentUser({
+        name: `${savedEmployee.firstName} ${savedEmployee.lastName || ''}`.trim(),
+        email: savedEmployee.email || user!.email
+      });
+      await refreshAuth();
       
       window.alert('Profile saved successfully!');
     } catch (err: any) {

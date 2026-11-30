@@ -22,6 +22,11 @@ export async function GET(req: Request) {
         role: user.role,
         status: normalizeEmployeeStatus(user.status),
         phone: user.phone,
+        profilePicture: (user as any).profilePicture || '',
+        position: (user as any).position || '',
+        department: (user as any).department || '',
+        joiningDate: (user as any).joiningDate || '',
+        username: (user as any).username || '',
         assignedProjects: user.assignedProjects || [],
         assignedEmployees: user.assignedEmployees || []
       }

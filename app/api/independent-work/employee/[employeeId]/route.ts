@@ -1,12 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server'
 import dbConnect from '../../../../../lib/mongodb'
 import IndependentWork from '../../../../../models/IndependentWork'
+import { getAuthUser } from '../../../../../lib/auth'
 
 export async function GET(
   request: NextRequest,
   { params }: { params: { employeeId: string } }
 ) {
   try {
+    const user = await getAuthUser(request)
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    if (user.role === 'Employee' && params.employeeId !== user._id.toString()) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+    if (user.role === 'Project Head') {
+      const allowed = [...(user.assignedEmployees || []), user._id.toString()]
+      if (!allowed.includes(params.employeeId)) {
+        return NextResponse.json({ error: 'Forbidden: Employee outside assigned scope' }, { status: 403 })
+      }
+    }
+
     await dbConnect()
     
     const independentWork = await IndependentWork.find({ 

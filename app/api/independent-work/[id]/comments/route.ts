@@ -1,19 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server'
 import dbConnect from '../../../../../lib/mongodb'
 import IndependentWork from '../../../../../models/IndependentWork'
+import { getAuthUser } from '../../../../../lib/auth'
 
 export async function POST(
   request: NextRequest,
   { params }: { params: { id: string } }
 ) {
   try {
+    const user = await getAuthUser(request)
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
     await dbConnect()
     
-    const { userId, userName, content } = await request.json()
+    const { content } = await request.json()
     
-    if (!userId || !userName || !content) {
+    if (!content || !String(content).trim()) {
       return NextResponse.json(
-        { message: 'All comment fields are required (userId, userName, content)' },
+        { message: 'Comment content is required' },
         { status: 400 }
       )
     }
@@ -26,12 +32,22 @@ export async function POST(
         { status: 404 }
       )
     }
+
+    if (user.role === 'Employee' && work.employeeId !== user._id.toString()) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+    if (user.role === 'Project Head') {
+      const allowed = [...(user.assignedEmployees || []), user._id.toString()]
+      if (!allowed.includes(work.employeeId)) {
+        return NextResponse.json({ error: 'Forbidden: Outside assigned scope' }, { status: 403 })
+      }
+    }
     
     const newComment = {
       id: Date.now().toString() + '-' + Math.random().toString(36).substr(2, 9),
-      userId,
-      userName,
-      content,
+      userId: user._id.toString(),
+      userName: `${user.firstName} ${user.lastName}`.trim(),
+      content: String(content).trim(),
       timestamp: new Date().toISOString()
     }
     

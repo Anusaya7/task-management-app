@@ -5,6 +5,7 @@ import Employee from '@/models/Employee'
 import TaskAssignmentHistory from '@/models/TaskAssignmentHistory'
 import TaskHistory from '@/models/TaskHistory'
 import { getAuthUser, getTodayKolkata } from '@/lib/auth'
+import { normalizeEmployeeStatus } from '@/lib/employeeStatus'
 
 export async function PUT(req: Request, { params }: { params: { id: string } }) {
   try {
@@ -29,9 +30,33 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       return NextResponse.json({ error: 'Task not found' }, { status: 404 })
     }
 
+    if (user.role === 'Project Head') {
+      const allowedEmps = user.assignedEmployees || []
+      const allowedProjs = user.assignedProjects || []
+      const taskInScope =
+        (task.assignedEmployeeIds || []).some(id => allowedEmps.includes(id)) ||
+        allowedProjs.includes(task.projectId) ||
+        task.projectHeadId === user._id.toString()
+      if (!taskInScope) {
+        return NextResponse.json({ error: 'Forbidden: Task outside assigned scope' }, { status: 403 })
+      }
+      if (!allowedEmps.includes(String(newEmployeeId))) {
+        return NextResponse.json({ error: 'Forbidden: Cannot reassign task to an employee outside your scope' }, { status: 403 })
+      }
+    }
+
     const newEmp = await Employee.findById(newEmployeeId)
     if (!newEmp) {
       return NextResponse.json({ error: 'Selected employee does not exist' }, { status: 400 })
+    }
+    if (normalizeEmployeeStatus(newEmp.status) !== 'Active') {
+      return NextResponse.json({ error: 'Cannot assign tasks to an inactive or unavailable employee' }, { status: 400 })
+    }
+    if (user.role === 'Project Head' && newEmp.role !== 'Employee') {
+      return NextResponse.json({ error: 'Forbidden: Project Head can only reassign to assigned employees' }, { status: 403 })
+    }
+    if (newEmp.role === 'Project Head' && !(newEmp.assignedProjects || []).includes(task.projectId)) {
+      return NextResponse.json({ error: 'Selected Project Head is not authorized for this project' }, { status: 400 })
     }
 
     const previousEmployeeId = task.assignedEmployeeIds[0] || ''

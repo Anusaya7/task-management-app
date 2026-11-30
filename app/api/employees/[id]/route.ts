@@ -46,8 +46,9 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    if (user.role !== 'Director') {
-      return NextResponse.json({ error: 'Forbidden: Only Director can edit employee details' }, { status: 403 })
+    const isSelfEdit = params.id === user._id.toString()
+    if (user.role !== 'Director' && !isSelfEdit) {
+      return NextResponse.json({ error: 'Forbidden: Only Director can edit other employee details' }, { status: 403 })
     }
 
     await connectToDatabase()
@@ -62,7 +63,19 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       return NextResponse.json({ error: 'Employee not found' }, { status: 404 })
     }
 
-    const removesAvailableDirector = emp.role === 'Director' &&
+    if (user.role !== 'Director') {
+      // Non-directors may only edit their own basic profile fields; reject privilege/scope changes
+      if (
+        (body.role && body.role !== emp.role) ||
+        (hasStatus && requestedStatus !== normalizeEmployeeStatus(emp.status)) ||
+        body.assignedProjects !== undefined ||
+        body.assignedEmployees !== undefined
+      ) {
+        return NextResponse.json({ error: 'Forbidden: Only Director can modify role, status, or assignments' }, { status: 403 })
+      }
+    }
+
+    const removesAvailableDirector = user.role === 'Director' && emp.role === 'Director' &&
       (requestedStatus === 'Inactive' || (body.role && body.role !== 'Director'))
     if (removesAvailableDirector) {
       if (requestedStatus === 'Inactive' && emp._id.toString() === user._id.toString()) {
@@ -81,20 +94,45 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       }
     }
 
-    if (body.firstName) emp.firstName = body.firstName.trim()
-    if (body.lastName !== undefined) emp.lastName = body.lastName.trim()
-    if (body.phone !== undefined) emp.phone = body.phone.trim()
-    if (body.position !== undefined) (emp as any).position = String(body.position).trim()
-    if (body.department !== undefined) (emp as any).department = String(body.department).trim()
-    if (body.joiningDate !== undefined) (emp as any).joiningDate = String(body.joiningDate).trim()
-    if (body.dateOfBirth !== undefined) (emp as any).dateOfBirth = String(body.dateOfBirth).trim()
-    if (body.role) emp.role = body.role
-    if (body.role && body.role !== 'Project Head') {
-      emp.assignedProjects = []
-      emp.assignedEmployees = []
+    if (body.firstName !== undefined) {
+      const cleanFirst = String(body.firstName).trim()
+      if (!cleanFirst) {
+        return NextResponse.json({ error: 'First Name cannot be empty' }, { status: 400 })
+      }
+      emp.firstName = cleanFirst
+    }
+    if (body.lastName !== undefined) emp.lastName = String(body.lastName).trim()
+    if (body.email !== undefined) {
+      const cleanEmail = String(body.email).toLowerCase().trim()
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return NextResponse.json({ error: 'Please enter a valid email address' }, { status: 400 })
+      }
+      if (cleanEmail !== emp.email) {
+        const duplicateEmail = await Employee.findOne({ email: cleanEmail, _id: { $ne: emp._id } }).select('_id')
+        if (duplicateEmail) {
+          return NextResponse.json({ error: 'Another employee with this email already exists' }, { status: 409 })
+        }
+        emp.email = cleanEmail
+      }
+    }
+    if (body.phone !== undefined) emp.phone = String(body.phone).trim()
+    if (body.position !== undefined) emp.position = String(body.position).trim()
+    if (body.department !== undefined) emp.department = String(body.department).trim()
+    if (body.username !== undefined) emp.username = String(body.username).trim()
+    if (body.profilePicture !== undefined) {
+      emp.profilePicture = typeof body.profilePicture === 'string' ? body.profilePicture : ''
+    }
+    if (user.role === 'Director') {
+      if (body.joiningDate !== undefined) (emp as any).joiningDate = String(body.joiningDate).trim()
+      if (body.dateOfBirth !== undefined) (emp as any).dateOfBirth = String(body.dateOfBirth).trim()
+      if (body.role) emp.role = body.role
+      if (body.role && body.role !== 'Project Head') {
+        emp.assignedProjects = []
+        emp.assignedEmployees = []
+      }
     }
 
-    if (body.assignedProjects !== undefined) {
+    if (user.role === 'Director' && body.assignedProjects !== undefined) {
       if (emp.role !== 'Project Head' || !Array.isArray(body.assignedProjects)) {
         return NextResponse.json({ error: 'Project access can only be assigned to a Project Head.' }, { status: 400 })
       }
@@ -112,7 +150,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       emp.assignedProjects = uniqueProjectIds
     }
 
-    if (body.assignedEmployees !== undefined) {
+    if (user.role === 'Director' && body.assignedEmployees !== undefined) {
       if (emp.role !== 'Project Head' || !Array.isArray(body.assignedEmployees)) {
         return NextResponse.json({ error: 'Employee access can only be assigned to a Project Head.' }, { status: 400 })
       }
@@ -138,7 +176,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       emp.assignedEmployees = uniqueEmployeeIds
     }
 
-    if (requestedStatus && requestedStatus !== emp.status) {
+    if (user.role === 'Director' && requestedStatus && requestedStatus !== emp.status) {
       emp.status = requestedStatus
       // Record attendance event if status changed to Absent
       if (requestedStatus === 'Absent') {

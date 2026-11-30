@@ -1,12 +1,31 @@
 'use client'
 
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Employee, EmployeePerformance, Task } from '../types'
 
 interface DirectorPerformanceReviewProps {
   employees: Employee[]
   performanceData: EmployeePerformance[]
   tasks: Task[]
+  onMarksSubmitted?: () => Promise<void> | void
+}
+
+interface StoredMark {
+  _id?: string
+  employeeId: string
+  projectId: string
+  periodStart: string
+  rating?: number
+  coordinatorRating?: number
+  selfRating?: number
+}
+
+const getCurrentKolkataMonth = () => {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit'
+  }).format(new Date())
 }
 
 const getMonday = (date: Date) => {
@@ -42,27 +61,113 @@ const formatAverage = (values: Array<number | undefined>) => {
 
 const DirectorPerformanceReview: React.FC<DirectorPerformanceReviewProps> = ({
   employees,
-  performanceData
+  performanceData,
+  onMarksSubmitted
 }) => {
-  const [month, setMonth] = useState('2026-10')
+  const currentMonth = useMemo(() => getCurrentKolkataMonth(), [])
+  const [month, setMonth] = useState(currentMonth)
   const [employeeId, setEmployeeId] = useState('all')
   const [directorMarks, setDirectorMarks] = useState<Record<string, string>>({})
+  const [allMonthlyMarks, setAllMonthlyMarks] = useState<StoredMark[]>([])
   const [isSaving, setIsSaving] = useState(false)
   const [message, setMessage] = useState('')
   const reviewWeeks = useMemo(() => getReviewWeeks(month), [month])
 
-  const selectedEmployees = employeeId === 'all'
-    ? employees.filter(employee => employee.role === 'Employee')
-    : employees.filter(employee => String(employee.id || employee._id) === employeeId)
-  const monthOptions = Array.from({ length: 24 }, (_, index) => {
-    const date = new Date(2026, index - 6, 1)
-    const value = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
-    return {
-      value,
-      label: value === month
-        ? 'Time: Year/Month'
-        : date.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
+  const activeEmployees = useMemo(
+    () => employees.filter(employee => employee.role === 'Employee' && employee.status !== 'Inactive'),
+    [employees]
+  )
+
+  const selectedEmployees = useMemo(
+    () => employeeId === 'all'
+      ? activeEmployees
+      : activeEmployees.filter(employee => String(employee.id || employee._id) === employeeId),
+    [activeEmployees, employeeId]
+  )
+  const selectedEmployeeIds = useMemo(
+    () => new Set(selectedEmployees.map(employee => String(employee.id || employee._id))),
+    [selectedEmployees]
+  )
+
+  const monthOptions = useMemo(() => {
+    const [baseYear, baseMonth] = currentMonth.split('-').map(Number)
+    return Array.from({ length: 24 }, (_, index) => {
+      const date = new Date(baseYear, baseMonth - 13 + index, 1)
+      const value = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+      return {
+        value,
+        label: date.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })
+      }
+    })
+  }, [currentMonth])
+
+  const fetchMonthlyMarks = async () => {
+    try {
+      const params = new URLSearchParams({ projectId: 'all' })
+      if (employeeId !== 'all') {
+        params.set('employeeId', employeeId)
+      }
+      const res = await fetch(`/api/performance/marks?${params.toString()}`)
+      if (res.ok) {
+        const data = await res.json()
+        if (Array.isArray(data)) {
+          setAllMonthlyMarks(data)
+        }
+      }
+    } catch {
+      // Keep fallback weeklyMarks from performanceData
     }
+  }
+
+  useEffect(() => {
+    void fetchMonthlyMarks()
+  }, [month, employeeId, performanceData])
+
+  const markKey = (periodStart: string) => `${employeeId}::${periodStart}`
+
+  const savedMarksForWeek = (periodStart: string): StoredMark[] => {
+    const fetched = allMonthlyMarks.filter(
+      mark => mark.periodStart === periodStart && selectedEmployeeIds.has(String(mark.employeeId))
+    )
+    if (fetched.length > 0) return fetched
+
+    return performanceData
+      .filter(performance => selectedEmployeeIds.has(String(performance.employeeId)))
+      .flatMap(performance =>
+        (performance.weeklyMarks || [])
+          .filter(mark => mark.periodStart === periodStart)
+          .map(mark => ({
+            employeeId: String(performance.employeeId),
+            projectId: mark.projectId || 'all',
+            periodStart: mark.periodStart,
+            rating: mark.rating,
+            coordinatorRating: mark.coordinatorRating,
+            selfRating: mark.selfRating
+          }))
+      )
+  }
+
+  const getEffectiveMarkInput = (periodStart: string): string => {
+    const key = markKey(periodStart)
+    if (directorMarks[key] !== undefined) return directorMarks[key]
+    if (employeeId === 'all') return ''
+    const existing = savedMarksForWeek(periodStart).find(
+      mark => String(mark.employeeId) === employeeId && typeof mark.rating === 'number'
+    )
+    return existing?.rating !== undefined ? String(existing.rating) : ''
+  }
+
+  const weeksToSubmit = reviewWeeks.filter(week => {
+    const key = markKey(week.periodStart)
+    const raw = directorMarks[key]
+    if (raw !== undefined) {
+      return /^(10|[1-9])$/.test(raw.trim())
+    }
+    if (employeeId !== 'all') {
+      const effective = getEffectiveMarkInput(week.periodStart)
+      return /^(10|[1-9])$/.test(effective.trim())
+    }
+    return false
   })
 
   const submitMarks = async () => {
@@ -70,12 +175,17 @@ const DirectorPerformanceReview: React.FC<DirectorPerformanceReviewProps> = ({
       setMessage('No employees are available for the selected filter.')
       return
     }
+    if (weeksToSubmit.length === 0) {
+      setMessage('Enter at least one valid mark (1-10) before submitting.')
+      return
+    }
 
     setIsSaving(true)
     setMessage('')
     try {
-      const results = await Promise.all(selectedEmployees.flatMap(employee =>
-        reviewWeeks.map(async week => {
+      await Promise.all(selectedEmployees.flatMap(employee =>
+        weeksToSubmit.map(async week => {
+          const rating = Number(getEffectiveMarkInput(week.periodStart))
           const response = await fetch('/api/performance/marks', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -83,7 +193,7 @@ const DirectorPerformanceReview: React.FC<DirectorPerformanceReviewProps> = ({
               employeeId: String(employee.id || employee._id),
               projectId: 'all',
               periodStart: week.periodStart,
-              rating: Number(directorMarks[week.periodStart]),
+              rating,
               comment: ''
             })
           })
@@ -95,8 +205,9 @@ const DirectorPerformanceReview: React.FC<DirectorPerformanceReviewProps> = ({
         })
       ))
 
-      setMessage(`Director marks submitted for ${selectedEmployees.length} employee(s).`)
-      void results
+      setMessage(`Director marks submitted for ${selectedEmployees.length} employee(s) across ${weeksToSubmit.length} week(s).`)
+      await fetchMonthlyMarks()
+      if (onMarksSubmitted) await onMarksSubmitted()
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Unable to submit Director marks.')
     } finally {
@@ -116,7 +227,7 @@ const DirectorPerformanceReview: React.FC<DirectorPerformanceReviewProps> = ({
           id="director-performance-month"
           value={month}
           onChange={event => setMonth(event.target.value)}
-          className="h-10 w-full max-w-[238px] rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#64748B] focus:border-[#2563EB] focus:outline-none"
+          className="h-10 w-full max-w-[238px] rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#334155] focus:border-[#2563EB] focus:outline-none"
         >
           {monthOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
@@ -125,10 +236,10 @@ const DirectorPerformanceReview: React.FC<DirectorPerformanceReviewProps> = ({
           id="director-performance-employee"
           value={employeeId}
           onChange={event => setEmployeeId(event.target.value)}
-          className="h-10 w-full max-w-[238px] rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#64748B] focus:border-[#2563EB] focus:outline-none"
+          className="h-10 w-full max-w-[238px] rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#334155] focus:border-[#2563EB] focus:outline-none"
         >
           <option value="all">Employee: All</option>
-          {employees.filter(employee => employee.role === 'Employee').map(employee => (
+          {activeEmployees.map(employee => (
             <option key={String(employee.id || employee._id)} value={String(employee.id || employee._id)}>
               {employee.firstName} {employee.lastName}
             </option>
@@ -149,7 +260,7 @@ const DirectorPerformanceReview: React.FC<DirectorPerformanceReviewProps> = ({
           </colgroup>
           <thead>
             <tr className="bg-[#334155] text-xs font-bold text-white">
-              <th className="border border-[#CBD5E1] px-2 py-2.5">Week 1</th>
+              <th className="border border-[#CBD5E1] px-2 py-2.5">Week</th>
               <th className="border border-[#CBD5E1] px-2 py-2.5">Task Done</th>
               <th className="border border-[#CBD5E1] px-2 py-2.5">Work hours</th>
               <th className="border border-[#CBD5E1] px-2 py-2.5">Free hours</th>
@@ -160,22 +271,19 @@ const DirectorPerformanceReview: React.FC<DirectorPerformanceReviewProps> = ({
           </thead>
           <tbody>
             {reviewWeeks.map(week => {
-              const employeeRows = employeeId === 'all'
-                ? performanceData
-                : performanceData.filter(performance => String(performance.employeeId) === employeeId)
+              const employeeRows = performanceData.filter(
+                performance => selectedEmployeeIds.has(String(performance.employeeId))
+              )
               const history = employeeRows.flatMap(performance =>
                 (performance.weeklyHistory || []).filter(item => item.periodStart === week.periodStart)
               )
-              const marks = employeeRows.flatMap(performance =>
-                (performance.weeklyMarks || []).filter(mark => mark.periodStart === week.periodStart)
-              )
+              const marks = savedMarksForWeek(week.periodStart)
               const taskNames = Array.from(new Set(history.flatMap(item => item.taskTitles || [])))
               const tasksDone = history.reduce((sum, item) => sum + item.tasksDone, 0)
-              const workHours = history.length > 0 ? history.reduce((sum, item) => sum + item.hoursLogged, 0) : undefined
-              const freeHours = history.length > 0 ? history.reduce((sum, item) => sum + item.freeHours, 0) : undefined
-              const directorMark = employeeId === 'all'
-                ? ''
-                : marks.find(mark => String(employeeRows[0]?.employeeId) === employeeId)?.rating
+              const workHours = history.length > 0 ? Number(history.reduce((sum, item) => sum + item.hoursLogged, 0).toFixed(2)) : undefined
+              const freeHours = history.length > 0 ? Number(history.reduce((sum, item) => sum + item.freeHours, 0).toFixed(2)) : undefined
+              const inputValue = getEffectiveMarkInput(week.periodStart)
+
               return (
                 <tr key={week.periodStart} className={reviewWeeks.indexOf(week) % 2 === 0 ? 'bg-[#F8FAFC]' : 'bg-white'}>
                   <td className="border border-[#E5E7EB] px-2 py-2.5 text-[#475569]">{week.week}</td>
@@ -200,10 +308,10 @@ const DirectorPerformanceReview: React.FC<DirectorPerformanceReviewProps> = ({
                         type="number"
                         min="1"
                         max="10"
-                        value={directorMarks[week.periodStart] ?? (directorMark === undefined ? '' : String(directorMark))}
+                        value={inputValue}
                         onChange={event => setDirectorMarks(previous => ({
                           ...previous,
-                          [week.periodStart]: event.target.value
+                          [markKey(week.periodStart)]: event.target.value
                         }))}
                         aria-label={`Director mark for ${week.week}`}
                         className="w-8 bg-transparent text-center font-bold text-[#DC2626] outline-none"
@@ -221,12 +329,7 @@ const DirectorPerformanceReview: React.FC<DirectorPerformanceReviewProps> = ({
       <button
         type="button"
         onClick={() => void submitMarks()}
-        disabled={isSaving || reviewWeeks.some(week => !/^(10|[1-9])$/.test(
-          directorMarks[week.periodStart] ?? (employeeId === 'all' ? '' : String(
-            performanceData.find(performance => String(performance.employeeId) === employeeId)
-              ?.weeklyMarks?.find(mark => mark.periodStart === week.periodStart)?.rating ?? ''
-          ))
-        ))}
+        disabled={isSaving || weeksToSubmit.length === 0}
         className="h-[38px] w-full max-w-[272px] rounded-md bg-[#2563EB] px-4 text-sm font-bold text-white transition hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-60"
       >
         {isSaving ? 'Submitting...' : 'Submit Saturday Marks'}

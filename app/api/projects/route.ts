@@ -27,7 +27,11 @@ export async function GET(req: Request) {
     if (user.role === 'Project Head') {
       const allowedIds = user.assignedProjects || []
       const projects = await Project.find({ _id: { $in: allowedIds } }).sort({ updatedAt: -1 })
-      return NextResponse.json(projects.map(serializeProject))
+      return NextResponse.json(
+        projects
+          .filter(project => isOngoingProjectStatus(project.status))
+          .map(serializeProject)
+      )
     }
 
     // Employee role: find projects linked to tasks assigned to this employee or directly assigned to employee

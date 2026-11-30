@@ -3,6 +3,7 @@ import mongoose from 'mongoose'
 import connectToDatabase from '@/lib/mongodb'
 import Employee from '@/models/Employee'
 import { hashPassword } from '@/lib/auth'
+import { DEMO_PASSWORD } from '@/lib/demoAccounts'
 
 const SETUP_LOCK_ID = 'initial-director-account'
 const getSetupLockCollection = () =>
@@ -70,7 +71,7 @@ export async function POST(req: Request) {
     }
 
     if (createDemoAccounts) {
-      const passwordHash = await hashPassword('password')
+      const passwordHash = await hashPassword(DEMO_PASSWORD)
       await Employee.insertMany([
         { firstName: 'Director', lastName: 'Account', email: 'director@company.com', phone: '', passwordHash, role: 'Director', status: 'Active' },
         { firstName: 'Project', lastName: 'Head', email: 'projecthead@company.com', phone: '', passwordHash, role: 'Project Head', status: 'Active' },

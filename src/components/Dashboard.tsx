@@ -143,7 +143,7 @@ interface ManagementCompletedHistoryProps {
   onEmployeeFilterChange: (value: string) => void;
   onTimeFilterChange: (value: CompletedTimeFilter) => void;
   onTimeDateChange: (value: string) => void;
-  onShiftTaskBack: (task: Task) => void;
+  onShiftTaskBack: (task: Task) => Promise<boolean>;
   canEditLog: boolean;
   onUpdateDailyEntry: (entryId: string, updates: { actionTaken: string; hours: number }) => Promise<void>;
   onDeleteDailyEntry: (entryId: string) => Promise<void>;
@@ -356,125 +356,149 @@ const ManagementCompletedHistory: React.FC<ManagementCompletedHistoryProps> = ({
               )}
               <div>
                 <h4 className={`mb-2 text-sm font-semibold text-slate-800 ${canEditLog ? '' : 'sr-only'}`}>Date-wise comments and hours</h4>
-                {!canEditLog && taskEntries.length > 0 ? (
-                  <div className="overflow-x-auto border border-[#E2E8F0]">
-                    <table className="w-full min-w-[620px] border-collapse text-left text-sm">
-                      <thead className="bg-[#334155] text-white"><tr>
-                        <th className="border border-[#94A3B8] px-2.5 py-2">Date &amp; time</th>
-                        <th className="border border-[#94A3B8] px-2.5 py-2">Comment</th>
-                        <th className="border border-[#94A3B8] px-2.5 py-2">By</th>
-                        <th className="border border-[#94A3B8] px-2.5 py-2">Hours</th>
-                      </tr></thead>
-                      <tbody>{taskEntries.map((entry, index) => (
-                        <tr key={entry.id || entry._id} className={index % 2 === 0 ? 'bg-[#F8FAFC]' : 'bg-white'}>
-                          <td className="border border-[#E2E8F0] px-2.5 py-2.5">
-                            {formatCompletedDate(entry.date)}{entry.createdAt ? `, ${new Date(entry.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}` : ''}
-                          </td>
-                          <td className="border border-[#E2E8F0] px-2.5 py-2.5 whitespace-pre-wrap">{entry.actionTaken}</td>
-                          <td className="border border-[#E2E8F0] px-2.5 py-2.5">{entry.employeeName || 'Employee'}</td>
-                          <td className="border border-[#E2E8F0] px-2.5 py-2.5">{formatHoursMinutes(Number(entry.hours) || 0)}</td>
-                        </tr>
-                      ))}</tbody>
-                    </table>
-                  </div>
-                ) : taskEntries.length > 0 ? (
-                  <ol className="space-y-2">
-                    {taskEntries.map(entry => (
-                      <li key={entry.id || entry._id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-600">
-                          <span>{formatCompletedDate(entry.date)} · {entry.employeeName || 'Employee'}</span>
-                          <span>{formatHoursMinutes(Number(entry.hours) || 0)}</span>
-                        </div>
-                        {editingEntryId === String(entry.id || entry._id) ? (
-                          <div className="mt-2 space-y-2">
-                            <textarea
-                              value={editingActionTaken}
-                              onChange={event => setEditingActionTaken(event.target.value)}
-                              rows={3}
-                              aria-label="Edit daily log comment"
-                              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
-                            />
-                            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                              Hours
-                              <input
-                                type="number"
-                                min="0"
-                                max="8"
-                                step="0.01"
-                                value={editingHours}
-                                onChange={event => setEditingHours(event.target.value)}
-                                className="w-24 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
-                              />
-                            </label>
-                            <div className="flex gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const entryId = String(entry.id || entry._id || '');
-                                  const hours = Number(editingHours);
-                                  if (!entryId || !editingActionTaken.trim() || !Number.isFinite(hours) || hours < 0 || hours > 8) return;
-                                  void onUpdateDailyEntry(entryId, { actionTaken: editingActionTaken.trim(), hours })
-                                    .then(() => setEditingEntryId(null))
-                                    .catch(() => {});
-                                }}
-                                className="rounded-md bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
-                              >
-                                Save
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingEntryId(null)}
-                                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700"
-                              >
-                                Cancel
-                              </button>
+                {(() => {
+                  const firstComment = taskComments[0];
+                  const initialDescription = selectedHistoryTask.description?.trim();
+                  const initialCommentText = firstComment?.content || (initialDescription && initialDescription !== '-' ? initialDescription : '');
+                  const initialCommentDate = firstComment?.timestamp || selectedHistoryTask.startDate || selectedHistoryTask.createdAt;
+                  const initialCommentAuthor = firstComment?.userName || 'Management';
+
+                  if (!canEditLog && (taskEntries.length > 0 || initialCommentText)) {
+                    return (
+                      <div className="overflow-x-auto border border-[#E2E8F0]">
+                        <table className="w-full min-w-[620px] border-collapse text-left text-sm">
+                          <thead className="bg-[#334155] text-white"><tr>
+                            <th className="border border-[#94A3B8] px-2.5 py-2">Date &amp; time</th>
+                            <th className="border border-[#94A3B8] px-2.5 py-2">Comment</th>
+                            <th className="border border-[#94A3B8] px-2.5 py-2">By</th>
+                            <th className="border border-[#94A3B8] px-2.5 py-2">Hours</th>
+                          </tr></thead>
+                          <tbody>
+                            {initialCommentText && (
+                              <tr className="bg-[#F8FAFC]">
+                                <td className="border border-[#E2E8F0] px-2.5 py-2.5">{formatCompletedDate(initialCommentDate)}</td>
+                                <td className="border border-[#E2E8F0] px-2.5 py-2.5 whitespace-pre-wrap">Comment-01: {initialCommentText}</td>
+                                <td className="border border-[#E2E8F0] px-2.5 py-2.5">{initialCommentAuthor}</td>
+                                <td className="border border-[#E2E8F0] px-2.5 py-2.5">—</td>
+                              </tr>
+                            )}
+                            {taskEntries.map((entry, index) => (
+                              <tr key={entry.id || entry._id} className={index % 2 === 0 ? 'bg-white' : 'bg-[#F8FAFC]'}>
+                                <td className="border border-[#E2E8F0] px-2.5 py-2.5">
+                                  {formatCompletedDate(entry.date)}{entry.createdAt ? `, ${new Date(entry.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}` : ''}
+                                </td>
+                                <td className="border border-[#E2E8F0] px-2.5 py-2.5 whitespace-pre-wrap">{entry.actionTaken}</td>
+                                <td className="border border-[#E2E8F0] px-2.5 py-2.5">{entry.employeeName || 'Employee'}</td>
+                                <td className="border border-[#E2E8F0] px-2.5 py-2.5">{formatHoursMinutes(Number(entry.hours) || 0)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  }
+
+                  if (taskEntries.length > 0 || initialCommentText) {
+                    return (
+                      <ol className="space-y-2">
+                        {initialCommentText && (
+                          <li className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+                              <span>Comment-01 · {formatCompletedDate(initialCommentDate)} · {initialCommentAuthor}</span>
+                              <span>—</span>
                             </div>
-                          </div>
-                        ) : (
-                          <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">{entry.actionTaken}</p>
+                            <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">{initialCommentText}</p>
+                          </li>
                         )}
-                        {canEditLog && editingEntryId !== String(entry.id || entry._id) && (
-                          <div className="mt-2 flex gap-3">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingEntryId(String(entry.id || entry._id || ''));
-                                setEditingActionTaken(entry.actionTaken || '');
-                                setEditingHours(String(entry.hours ?? ''));
-                              }}
-                              className="text-xs font-semibold text-blue-700 hover:underline"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const entryId = String(entry.id || entry._id || '');
-                                if (entryId && window.confirm('Delete this date-wise log entry?')) {
-                                  void onDeleteDailyEntry(entryId);
-                                }
-                              }}
-                              className="text-xs font-semibold text-red-700 hover:underline"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        )}
-                      </li>
-                    ))}
-                  </ol>
-                ) : taskComments.length > 0 ? (
-                  <ol className="space-y-2">
-                    {taskComments.map(comment => (
-                      <li key={comment.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                        <p className="text-xs font-semibold text-slate-600">{formatCompletedDate(comment.timestamp)} · {comment.userName}</p>
-                        <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">{comment.content}</p>
-                      </li>
-                    ))}
-                  </ol>
-                ) : (
-                  <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">No comments or hours were recorded for this task.</p>
-                )}
+                        {taskEntries.map(entry => (
+                          <li key={entry.id || entry._id} className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+                              <span>{formatCompletedDate(entry.date)} · {entry.employeeName || 'Employee'}</span>
+                              <span>{formatHoursMinutes(Number(entry.hours) || 0)}</span>
+                            </div>
+                            {editingEntryId === String(entry.id || entry._id) ? (
+                              <div className="mt-2 space-y-2">
+                                <textarea
+                                  value={editingActionTaken}
+                                  onChange={event => setEditingActionTaken(event.target.value)}
+                                  rows={3}
+                                  aria-label="Edit daily log comment"
+                                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+                                />
+                                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                                  Hours
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="8"
+                                    step="0.01"
+                                    value={editingHours}
+                                    onChange={event => setEditingHours(event.target.value)}
+                                    className="w-24 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                                  />
+                                </label>
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const entryId = String(entry.id || entry._id || '');
+                                      const hours = Number(editingHours);
+                                      if (!entryId || !editingActionTaken.trim() || !Number.isFinite(hours) || hours < 0 || hours > 8) return;
+                                      void onUpdateDailyEntry(entryId, { actionTaken: editingActionTaken.trim(), hours })
+                                        .then(() => setEditingEntryId(null))
+                                        .catch(() => {});
+                                    }}
+                                    className="rounded-md bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                                  >
+                                    Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingEntryId(null)}
+                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">{entry.actionTaken}</p>
+                            )}
+                            {canEditLog && editingEntryId !== String(entry.id || entry._id) && (
+                              <div className="mt-2 flex gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingEntryId(String(entry.id || entry._id || ''));
+                                    setEditingActionTaken(entry.actionTaken || '');
+                                    setEditingHours(String(entry.hours ?? ''));
+                                  }}
+                                  className="text-xs font-semibold text-blue-700 hover:underline"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const entryId = String(entry.id || entry._id || '');
+                                    if (entryId && window.confirm('Delete this date-wise log entry?')) {
+                                      void onDeleteDailyEntry(entryId);
+                                    }
+                                  }}
+                                  className="text-xs font-semibold text-red-700 hover:underline"
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    );
+                  }
+
+                  return <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-500">No comments or hours were recorded for this task.</p>;
+                })()}
               </div>
               {!canEditLog && (
                 <p className="text-base font-bold text-slate-800">Total hours: {hoursFor(selectedHistoryTask)}</p>
@@ -485,8 +509,9 @@ const ManagementCompletedHistory: React.FC<ManagementCompletedHistoryProps> = ({
                   type="button"
                   onClick={() => {
                     const task = selectedHistoryTask;
-                    setSelectedHistoryTask(null);
-                    onShiftTaskBack(task);
+                    void onShiftTaskBack(task).then(ok => {
+                      if (ok) setSelectedHistoryTask(null);
+                    });
                   }}
                   className={`rounded-md px-5 py-2.5 text-sm font-bold text-white ${canEditLog ? 'bg-[#2563EB] hover:bg-[#1D4ED8]' : 'bg-[#475569] hover:bg-[#334155]'}`}
                 >
@@ -1089,7 +1114,7 @@ const Dashboard: React.FC = () => {
   };
 
   const removeSelectedTasks = async () => {
-    if (!isDirector) return;
+    if (!(isDirector || isProjectHead)) return;
     const selectedTasks = selectedTaskIds
       .map(id => tasks.find(task => taskKey(task) === id))
       .filter((task): task is Task => task !== undefined);
@@ -1130,25 +1155,27 @@ const Dashboard: React.FC = () => {
     }
   };
 
-  const handleRestoreCompletedTask = async (task: Task) => {
+  const handleRestoreCompletedTask = async (task: Task): Promise<boolean> => {
     const id = taskKey(task);
-    if (!id) return;
+    if (!id) return false;
     try {
       const res = await fetch(`/api/tasks/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...task, status: 'In Progress' })
+        body: JSON.stringify({ status: 'In Progress' })
       });
       if (!res.ok) {
         const data = await res.json();
         showToast('error', data.error || 'Failed to shift task to Dashboard');
-        return;
+        return false;
       }
       showToast('success', 'Task shifted back to Dashboard.');
       setActiveTab('overview');
-      fetchData();
+      await fetchData(false);
+      return true;
     } catch {
       showToast('error', 'Network error.');
+      return false;
     }
   };
 
@@ -1719,8 +1746,10 @@ const Dashboard: React.FC = () => {
     if (mode === 'date') return d === a;
     if (mode === 'week') {
       const base = new Date(`${a}T00:00:00`);
+      const day = base.getDay();
+      const diffToMonday = day === 0 ? -6 : 1 - day;
       const start = new Date(base);
-      start.setDate(base.getDate() - base.getDay());
+      start.setDate(base.getDate() + diffToMonday);
       const end = new Date(start);
       end.setDate(start.getDate() + 6);
       const cur = new Date(`${d}T00:00:00`);
@@ -1797,7 +1826,7 @@ const Dashboard: React.FC = () => {
   });
 
   const filteredTasks = tasks.filter(t => {
-    if (isProjectHead && activeTab === 'tasks' && t.status === 'Completed') return false;
+    if ((isDirectorTaskAllotmentView || (isProjectHead && activeTab === 'tasks')) && t.status === 'Completed') return false;
     if (isManagementDashboard && activeTab === 'overview' && !myPersonalTasks.some(myTask => taskKey(myTask) === taskKey(t))) {
       return false;
     }
@@ -1969,7 +1998,7 @@ const Dashboard: React.FC = () => {
         flagCount={openFlagsList.length}
         reminderCount={unrepliedRemindersList.length}
         cartCount={dailyCartIds.length}
-        taskCount={isDirector ? myPersonalTasks.length : isProjectHead ? activeTasks.length : 0}
+        taskCount={isManagementDashboard ? tasks.filter(t => t.status !== 'Completed').length : 0}
       />
 
       {/* Main Workspace */}
@@ -3121,6 +3150,7 @@ const Dashboard: React.FC = () => {
               employees={employees}
               performanceData={performanceData}
               tasks={tasks}
+              onMarksSubmitted={() => void fetchData(false)}
             />
           </div>
         )}
@@ -3256,12 +3286,23 @@ const Dashboard: React.FC = () => {
                       entry => String(entry.employeeId) === String(employee.employeeId)
                     );
                     const employeeId = String(employee.employeeId);
-                    const taskCount = metrics?.taskCount ?? metrics?.workDone ?? 0;
+                    const completedInPeriod = tasks
+                      .filter(t => {
+                        if (t.status !== 'Completed') return false;
+                        if (!(t.assignedEmployeeIds || []).map(String).includes(employeeId)) return false;
+                        if (perfProjectFilter !== 'all' && String(t.projectId) !== perfProjectFilter) return false;
+                        const completedDay = String(t.approvalDate || t.updatedAt || '').slice(0, 10);
+                        return completedDay >= performancePeriodStart && completedDay <= performancePeriodEnd;
+                      })
+                      .map(t => t.title?.trim())
+                      .filter((title): title is string => Boolean(title));
                     const workHours = metrics?.workHours ?? 0;
                     const freeHours = metrics?.freeHours ?? 0;
-                    const submittedTaskNames = Array.from(new Set(
-                      employeeSubmissions.map(entry => entry.taskTitle?.trim()).filter((title): title is string => Boolean(title))
-                    ));
+                    const submittedTaskNames = Array.from(new Set([
+                      ...completedInPeriod,
+                      ...employeeSubmissions.map(entry => entry.taskTitle?.trim()).filter((title): title is string => Boolean(title))
+                    ]));
+                    const taskCount = Math.max(metrics?.taskCount ?? metrics?.workDone ?? 0, completedInPeriod.length);
                     const currentMark = isDirector ? weeklyMark?.rating : weeklyMark?.coordinatorRating;
                     const currentComment = isDirector ? weeklyMark?.comment : weeklyMark?.coordinatorComment;
                     return (
@@ -3497,7 +3538,9 @@ const Dashboard: React.FC = () => {
                 >
                   <option value="all">Employee: All</option>
                   <option value="coordinator">Employee: Project Co-ordinator</option>
-                  {employees.filter(employee => employee.status === 'Active' || !employee.status).map(employee => (
+                  {employees
+                    .filter(employee => (employee.status === 'Active' || !employee.status) && employee.role !== 'Director')
+                    .map(employee => (
                     <option key={String(employee.id || employee._id)} value={String(employee.id || employee._id)}>
                       Employee: {employee.firstName} {employee.lastName}
                     </option>
@@ -3513,7 +3556,12 @@ const Dashboard: React.FC = () => {
                   className="min-h-[38px] w-full appearance-none rounded-md border border-[#CBD5E1] bg-white px-2.5 py-2 pr-8 text-xs font-medium text-[#334155]"
                 >
                   <option value="all">Project: All</option>
-                  {projects.map(project => (
+                  {projects
+                    .filter(project =>
+                      isOngoingProjectStatus(project.status) ||
+                      tasks.some(t => t.status !== 'Completed' && String(t.projectId) === String(project.id || project._id))
+                    )
+                    .map(project => (
                     <option key={String(project.id || project._id)} value={String(project.id || project._id)}>
                       Project: {project.projectName}
                     </option>
@@ -3671,6 +3719,7 @@ const Dashboard: React.FC = () => {
                 onClick={() => {
                   const selectedTask = tasks.find(task => taskKey(task) === selectedTaskIds[0]);
                   if (!selectedTask) return;
+                  setPersonalTaskMode(false);
                   setSelectedTask(selectedTask);
                   setIsTaskModalOpen(true);
                 }}
@@ -4331,6 +4380,7 @@ const Dashboard: React.FC = () => {
                   onClick={() => {
                     const task = tasks.find(item => taskKey(item) === selectedTaskIds[0]);
                     if (!task) return;
+                    setPersonalTaskMode(false);
                     setSelectedTask(task);
                     setIsTaskModalOpen(true);
                   }}
@@ -4349,7 +4399,7 @@ const Dashboard: React.FC = () => {
                   {isManagementDashboard ? 'New Task +' : 'Add New Task'}
                 </button>
               )}
-              {isDirector && (
+              {(isDirector || isProjectHead) && (
                 <button
                   type="button"
                   onClick={() => void removeSelectedTasks()}
@@ -4581,12 +4631,18 @@ const Dashboard: React.FC = () => {
           projects={projects}
           employees={employees}
           existingTasks={tasks}
-          onClose={() => setIsTaskModalOpen(false)}
+          onClose={() => {
+            setIsTaskModalOpen(false);
+            setPersonalTaskMode(false);
+            setSelectedTask(null);
+          }}
           onSave={handleSaveTask}
-          onDelete={isDirector ? task => {
+          onDelete={(isDirector || isProjectHead) ? task => {
             const id = taskKey(task);
             if (id && window.confirm(`Permanently delete "${task.title}"?`)) {
               setIsTaskModalOpen(false);
+              setPersonalTaskMode(false);
+              setSelectedTask(null);
               void handleDeleteTask(id);
             }
           } : undefined}

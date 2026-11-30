@@ -42,7 +42,13 @@ export async function GET(req: Request) {
       const allowedIds = user.assignedEmployees || []
       const filter = { $or: [{ _id: { $in: allowedIds } }, { _id: user._id }] }
       const employees = await Employee.find(filter).select('-passwordHash').sort({ firstName: 1 })
-      return NextResponse.json(serialize(employees))
+      return NextResponse.json(
+        serialize(
+          employees.filter(emp =>
+            emp._id.toString() === user._id.toString() || normalizeEmployeeStatus(emp.status) !== 'Inactive'
+          )
+        )
+      )
     }
 
     // Employee role: return self only
@@ -69,8 +75,8 @@ export async function POST(req: Request) {
     const body = await req.json()
     const { firstName, lastName, email, phone, role, status, password, assignedProjects, assignedEmployees } = body
 
-    if (!firstName || !lastName || !email || !password) {
-      return NextResponse.json({ error: 'First Name, Last Name, Email, and Password are required' }, { status: 400 })
+    if (!firstName || !String(firstName).trim() || !email || !String(email).trim() || !password) {
+      return NextResponse.json({ error: 'Name, Email, and Password are required' }, { status: 400 })
     }
 
     const accountRole = role || 'Employee'

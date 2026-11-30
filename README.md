@@ -114,15 +114,15 @@ npm run build
 
 ### Director Access
 - **Email**: director@company.com
-- **Password**: password
+- **Password**: Korals-Demo-Local-2026!
 
 ### Project Head Access
 - **Email**: projecthead@company.com
-- **Password**: password
+- **Password**: Korals-Demo-Local-2026!
 
 ### Employee Access
 - **Email**: employee@company.com
-- **Password**: password
+- **Password**: Korals-Demo-Local-2026!
 
 ## Project Structure
 

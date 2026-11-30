@@ -5,11 +5,23 @@ import TaskHistory from '@/models/TaskHistory'
 import Reminder from '@/models/Reminder'
 import Attendance from '@/models/Attendance'
 import Employee from '@/models/Employee'
-import { getTodayKolkata } from '@/lib/auth'
+import { getAuthUser, getTodayKolkata } from '@/lib/auth'
 import { normalizeEmployeeStatus } from '@/lib/employeeStatus'
 
 export async function POST(req: Request) {
   try {
+    const cronSecret = process.env.CRON_SECRET
+    const reqSecret = req.headers.get('x-cron-secret')
+    if (!(cronSecret && reqSecret === cronSecret)) {
+      const user = await getAuthUser(req)
+      if (!user) {
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+      }
+      if (user.role !== 'Director') {
+        return NextResponse.json({ error: 'Forbidden: Only Director or scheduled cron can trigger daily cutoff' }, { status: 403 })
+      }
+    }
+
     await connectToDatabase()
     const today = getTodayKolkata()
 

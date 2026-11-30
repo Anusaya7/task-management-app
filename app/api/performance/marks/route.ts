@@ -150,7 +150,7 @@ export async function POST(req: Request) {
       : user.role === 'Project Head'
         ? 'coordinatorRating'
         : 'rating'
-    if (existingMark && existingMark.get(ratingField) !== undefined) {
+    if (user.role === 'Employee' && existingMark && existingMark.get(ratingField) !== undefined) {
       return NextResponse.json({ error: 'A weekly rating has already been submitted for this role' }, { status: 409 })
     }
     const ratingFields = user.role === 'Employee'

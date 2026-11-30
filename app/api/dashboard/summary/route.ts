@@ -44,7 +44,23 @@ export async function GET(req: Request) {
       })
     }
 
-    // Directors / Project Heads summary
+    // Project Head summary (scoped to assigned employees / self)
+    if (user.role === 'Project Head') {
+      const allowedEmployees = user.assignedEmployees || []
+      const todayEntriesScoped = await DailyEntry.find({
+        date: todayDate,
+        employeeId: { $in: [...allowedEmployees, user._id.toString()] }
+      }).lean()
+      const totalAllocatedScoped = todayEntriesScoped.reduce((sum, e) => sum + (e.hours || 0), 0)
+      return NextResponse.json({
+        totalWorkingHours: 8,
+        allocatedHours: totalAllocatedScoped,
+        totalSubmittedEntriesToday: todayEntriesScoped.length,
+        date: todayDate
+      })
+    }
+
+    // Director summary
     const todayEntriesAll = await DailyEntry.find({ date: todayDate }).lean()
     const totalAllocatedAll = todayEntriesAll.reduce((sum, e) => sum + (e.hours || 0), 0)
 

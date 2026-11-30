@@ -11,7 +11,7 @@ import TaskAssignmentHistory from '@/models/TaskAssignmentHistory'
 import PrivateRating from '@/models/PrivateRating'
 import Employee from '@/models/Employee'
 import { getAuthUser, getTodayKolkata } from '@/lib/auth'
-import { persistProjectStatus, serializeProject } from '@/lib/projectStatus'
+import { isOngoingProjectStatus, persistProjectStatus, serializeProject } from '@/lib/projectStatus'
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
@@ -24,6 +24,23 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     const project = await Project.findById(params.id)
     if (!project) {
       return NextResponse.json({ error: 'Project not found' }, { status: 404 })
+    }
+
+    if (user.role !== 'Director') {
+      if (!isOngoingProjectStatus(project.status)) {
+        return NextResponse.json({ error: 'Forbidden: Only ongoing projects are visible to non-Director users' }, { status: 403 })
+      }
+      const projectIdStr = project._id.toString()
+      if (user.role === 'Project Head') {
+        if (!(user.assignedProjects || []).includes(projectIdStr)) {
+          return NextResponse.json({ error: 'Forbidden: Project outside assigned scope' }, { status: 403 })
+        }
+      } else {
+        const hasAssignedTask = await Task.exists({ projectId: projectIdStr, assignedEmployeeIds: user._id.toString() })
+        if (!hasAssignedTask && !(user.assignedProjects || []).includes(projectIdStr)) {
+          return NextResponse.json({ error: 'Forbidden: Project outside assigned scope' }, { status: 403 })
+        }
+      }
     }
 
     return NextResponse.json(serializeProject(project))

@@ -252,6 +252,7 @@ const EmployeeDashboard: React.FC = () => {
   const [selectedCompletedHistoryTask, setSelectedCompletedHistoryTask] = useState<Task | null>(null);
   const [completedHistoryProjectFilter, setCompletedHistoryProjectFilter] = useState('ALL');
   const [completedHistoryTimeFilter, setCompletedHistoryTimeFilter] = useState<'all' | 'date' | 'week' | 'month'>('month');
+  const [completedHistoryTimeDate, setCompletedHistoryTimeDate] = useState('');
   const [performancePeriod, setPerformancePeriod] = useState<'day' | 'week' | 'month' | 'year' | 'custom'>('week');
   const [performanceStartDate, setPerformanceStartDate] = useState('');
   const [performanceEndDate, setPerformanceEndDate] = useState('');
@@ -365,7 +366,9 @@ const EmployeeDashboard: React.FC = () => {
     }
   }, [performanceEndDate, performancePeriod, performanceStartDate, loadPerformanceRange]);
 
-  const handleSubmitSelfRating = async (ratingValue?: number, ratingWeekStart = selfRatingWeekStart) => {
+  const [pendingSelfMark, setPendingSelfMark] = useState<{ weekStart: string; rating: number } | null>(null);
+
+  const handleSubmitSelfRating = async (ratingValue?: number, ratingWeekStart = selfRatingWeekStart, customComment?: string) => {
     const rating = ratingValue ?? Number(selfRatingDraft);
     if (!user?.id || !ratingWeekStart || !Number.isInteger(rating) || rating < 1 || rating > 10) {
       setMessage({ type: 'error', text: 'Choose a self-mark from 1 to 10 for the selected week.' });
@@ -389,7 +392,7 @@ const EmployeeDashboard: React.FC = () => {
           projectId: 'all',
           periodStart: ratingWeekStart,
           rating,
-          comment: selfRatingComment.trim()
+          comment: (customComment ?? selfRatingComment).trim()
         })
       });
       const data = await response.json();
@@ -402,6 +405,7 @@ const EmployeeDashboard: React.FC = () => {
       ]);
       setSelfRatingDraft('');
       setSelfRatingComment('');
+      setPendingSelfMark(null);
       setMessage({ type: 'success', text: 'Weekly self-mark submitted successfully.' });
     } catch (error) {
       console.error('Failed to submit weekly self-mark:', error);
@@ -417,7 +421,14 @@ const EmployeeDashboard: React.FC = () => {
   // Performance data refresh ordering
   const perfRequestIdRef = useRef(0);
 
-  const performanceWeeklyRows = performance?.weeklyHistory || [];
+  const performanceWeeklyRows = (performance?.weeklyHistory || []).filter(week => {
+    if (!performanceStartDate || !performanceEndDate) return true;
+    const weekStart = getWeekStartDate(week.periodStart);
+    const endDateObj = new Date(`${weekStart}T00:00:00.000Z`);
+    endDateObj.setUTCDate(endDateObj.getUTCDate() + 6);
+    const weekEnd = endDateObj.toISOString().slice(0, 10);
+    return weekEnd >= performanceStartDate && weekStart <= performanceEndDate;
+  });
   const formatPerformanceHours = (hours: number) => {
     const rounded = Math.round(hours * 100) / 100;
     return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
@@ -1171,8 +1182,7 @@ const EmployeeDashboard: React.FC = () => {
   const mapPriorityToCategory = (p: TaskPriority | string): CategoryType => {
     const norm = (p || '').toLowerCase();
     if (norm.includes('urgent') && !norm.includes('less') && !norm.includes('low') && !norm.includes('upcoming')) return 'URGENT';
-    if (norm.includes('medium') || norm.includes('less')) return 'LESS_URGENT';
-    if (norm.includes('low')) return 'All';
+    if (norm.includes('medium') || norm.includes('less') || norm.includes('low')) return 'LESS_URGENT';
     if (norm.includes('self')) return 'SELF_DEFINED';
     return 'DAILY_TASK';
   };
@@ -1237,14 +1247,18 @@ const EmployeeDashboard: React.FC = () => {
     const dateKey = completedHistoryDateKey(value);
     if (!dateKey) return false;
     if (completedHistoryTimeFilter === 'all') return true;
-    if (dateKey > todayDateStr) return false;
-    if (completedHistoryTimeFilter === 'date') return dateKey === todayDateStr;
-    if (completedHistoryTimeFilter === 'month') return dateKey.slice(0, 7) === todayDateStr.slice(0, 7);
+    const anchor = completedHistoryTimeDate || todayDateStr;
+    if (completedHistoryTimeFilter === 'date') return dateKey === anchor;
+    if (completedHistoryTimeFilter === 'month') return dateKey.slice(0, 7) === anchor.slice(0, 7);
 
-    const weekStart = new Date(`${todayDateStr}T00:00:00Z`);
+    const weekStart = new Date(`${anchor}T00:00:00Z`);
     const mondayOffset = (weekStart.getUTCDay() + 6) % 7;
     weekStart.setUTCDate(weekStart.getUTCDate() - mondayOffset);
-    return dateKey >= weekStart.toISOString().slice(0, 10);
+    const weekEnd = new Date(weekStart);
+    weekEnd.setUTCDate(weekEnd.getUTCDate() + 6);
+    const startKey = weekStart.toISOString().slice(0, 10);
+    const endKey = weekEnd.toISOString().slice(0, 10);
+    return dateKey >= startKey && dateKey <= endKey;
   };
   const filteredCompletedDailyHistory = dailyHistory.filter(entry =>
     (completedHistoryProjectFilter === 'ALL' || String(entry.projectId) === completedHistoryProjectFilter) &&
@@ -1935,6 +1949,33 @@ const EmployeeDashboard: React.FC = () => {
             tasks={tasks}
             dailyEntries={dailyHistory}
             initialCartIds={dailyBoard.map(b => String(b.taskId))}
+            onCartChange={nextIds => {
+              const idSet = new Set(nextIds.map(String));
+              setDailyBoard(prev => {
+                const kept = prev.filter(item => idSet.has(String(item.taskId)));
+                const existingIds = new Set(kept.map(item => String(item.taskId)));
+                const additions = nextIds
+                  .filter(id => !existingIds.has(String(id)))
+                  .map(id => {
+                    const matched = [...openingTasks, ...tasks].find(t => String(t.id || t._id || '') === String(id));
+                    if (!matched) return null;
+                    return taskToBoardItem({
+                      taskId: String(matched.id || matched._id || id),
+                      projectId: String(matched.projectId || ''),
+                      projectName: matched.projectName || 'Project',
+                      taskTitle: matched.title,
+                      details: matched.description || matched.title,
+                      urgency: getUrgencyFromPriority(matched.priority),
+                      parentTaskId: matched.parentTaskId,
+                      parentTaskTitle: matched.parentTaskTitle,
+                      dueDate: matched.dueDate,
+                      estimatedHours: matched.estimatedHours
+                    });
+                  })
+                  .filter((item): item is BoardTask => item !== null);
+                return [...kept, ...additions];
+              });
+            }}
             onRefresh={fetchData}
             showToast={showToast}
           />
@@ -2086,14 +2127,27 @@ const EmployeeDashboard: React.FC = () => {
               <select
                 aria-label="Filter completed history by time"
                 value={completedHistoryTimeFilter}
-                onChange={(event) => setCompletedHistoryTimeFilter(event.target.value as 'all' | 'date' | 'week' | 'month')}
+                onChange={(event) => {
+                  const next = event.target.value as 'all' | 'date' | 'week' | 'month';
+                  setCompletedHistoryTimeFilter(next);
+                  if (next !== 'all' && !completedHistoryTimeDate) setCompletedHistoryTimeDate(todayDateStr);
+                }}
                 className="h-[38px] min-w-[240px] rounded-md border border-[#CBD5E1] bg-white px-2.5 text-sm text-[#475569] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-100"
               >
                 <option value="all">Time: All</option>
-                <option value="date">Time: Today</option>
+                <option value="date">Time: Date</option>
                 <option value="week">Time: Week</option>
                 <option value="month">Time: Month</option>
               </select>
+              {(completedHistoryTimeFilter === 'date' || completedHistoryTimeFilter === 'week') && (
+                <input
+                  type="date"
+                  aria-label="Choose completed history date"
+                  value={completedHistoryTimeDate || todayDateStr}
+                  onChange={event => setCompletedHistoryTimeDate(event.target.value)}
+                  className="h-[38px] rounded-md border border-[#CBD5E1] bg-white px-2.5 text-sm text-[#475569] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-blue-100"
+                />
+              )}
             </div>
 
             {filteredCompletedTasks.length === 0 ? (
@@ -2132,7 +2186,8 @@ const EmployeeDashboard: React.FC = () => {
                           group.items.filter(candidate => String(candidate.parentTaskId || '') === taskId),
                           candidate => candidate.taskCode
                         );
-                        const logEntries = dailyHistory.filter(entry => String(entry.taskId) === taskId);
+                        const relatedIds = new Set([taskId, ...subtasks.map(taskIdOf)]);
+                        const logEntries = dailyHistory.filter(entry => relatedIds.has(String(entry.taskId)));
                         const hours = logEntries.reduce((total, entry) => total + (Number(entry.hours) || 0), 0);
                         return (
                           <tr key={taskId} className="border-t border-[#E2E8F0] odd:bg-[#F8FAFC]">
@@ -2172,9 +2227,16 @@ const EmployeeDashboard: React.FC = () => {
 
             {selectedCompletedHistoryTask && (() => {
               const taskId = taskIdOf(selectedCompletedHistoryTask);
+              const subtasksOfSelected = filteredCompletedTasks.filter(
+                candidate => String(candidate.parentTaskId || '') === taskId
+              );
+              const relatedIds = new Set([taskId, ...subtasksOfSelected.map(taskIdOf)]);
               const entries = dailyHistory
-                .filter(entry => String(entry.taskId) === taskId)
+                .filter(entry => relatedIds.has(String(entry.taskId)))
                 .sort((first, second) => String(first.date).localeCompare(String(second.date)));
+              const initialComments = selectedCompletedHistoryTask.comments || [];
+              const initialDescription = selectedCompletedHistoryTask.description?.trim();
+              const hasInitialComment = initialComments.length > 0 || Boolean(initialDescription && initialDescription !== '-');
               const totalHours = entries.reduce((total, entry) => total + (Number(entry.hours) || 0), 0);
               return (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true" aria-labelledby="employee-completed-log-title">
@@ -2190,7 +2252,7 @@ const EmployeeDashboard: React.FC = () => {
                     </div>
                     <div className="space-y-4 p-5 sm:p-7">
                       <h4 className="sr-only">Date-wise comments and hours</h4>
-                      {entries.length > 0 ? (
+                      {entries.length > 0 || hasInitialComment ? (
                         <div className="overflow-x-auto border border-[#E2E8F0]">
                           <table className="w-full min-w-[620px] border-collapse text-left text-sm">
                             <thead className="bg-[#334155] text-white"><tr>
@@ -2199,14 +2261,41 @@ const EmployeeDashboard: React.FC = () => {
                               <th className="border border-[#94A3B8] px-2.5 py-2">By</th>
                               <th className="border border-[#94A3B8] px-2.5 py-2">Hours</th>
                             </tr></thead>
-                            <tbody>{entries.map((entry, index) => (
-                              <tr key={entry.id || entry._id} className={index % 2 === 0 ? 'bg-[#F8FAFC]' : 'bg-white'}>
-                                <td className="border border-[#E2E8F0] px-2.5 py-2.5">{formatBoardDate(entry.date)}</td>
-                                <td className="border border-[#E2E8F0] px-2.5 py-2.5 whitespace-pre-wrap">{entry.actionTaken}</td>
-                                <td className="border border-[#E2E8F0] px-2.5 py-2.5">{entry.employeeName || user?.name || 'Employee'}</td>
-                                <td className="border border-[#E2E8F0] px-2.5 py-2.5">{formatHoursMinutes(Number(entry.hours) || 0)}</td>
-                              </tr>
-                            ))}</tbody>
+                            <tbody>
+                              {initialComments.length > 0 ? (
+                                <tr className="bg-[#F8FAFC]">
+                                  <td className="border border-[#E2E8F0] px-2.5 py-2.5">
+                                    {formatBoardDate(String(initialComments[0].timestamp || selectedCompletedHistoryTask.createdAt || '').slice(0, 10))}
+                                  </td>
+                                  <td className="border border-[#E2E8F0] px-2.5 py-2.5 whitespace-pre-wrap">
+                                    Comment-01: {initialComments[0].content}
+                                  </td>
+                                  <td className="border border-[#E2E8F0] px-2.5 py-2.5">{initialComments[0].userName || 'Management'}</td>
+                                  <td className="border border-[#E2E8F0] px-2.5 py-2.5">—</td>
+                                </tr>
+                              ) : initialDescription && initialDescription !== '-' ? (
+                                <tr className="bg-[#F8FAFC]">
+                                  <td className="border border-[#E2E8F0] px-2.5 py-2.5">
+                                    {formatBoardDate(String(selectedCompletedHistoryTask.startDate || selectedCompletedHistoryTask.createdAt || '').slice(0, 10))}
+                                  </td>
+                                  <td className="border border-[#E2E8F0] px-2.5 py-2.5 whitespace-pre-wrap">
+                                    Comment-01: {initialDescription}
+                                  </td>
+                                  <td className="border border-[#E2E8F0] px-2.5 py-2.5">Management</td>
+                                  <td className="border border-[#E2E8F0] px-2.5 py-2.5">—</td>
+                                </tr>
+                              ) : null}
+                              {entries.map((entry, index) => (
+                                <tr key={entry.id || entry._id} className={index % 2 === 0 ? 'bg-white' : 'bg-[#F8FAFC]'}>
+                                  <td className="border border-[#E2E8F0] px-2.5 py-2.5">
+                                    {formatBoardDate(entry.date)}{entry.createdAt ? `, ${new Date(entry.createdAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}` : ''}
+                                  </td>
+                                  <td className="border border-[#E2E8F0] px-2.5 py-2.5 whitespace-pre-wrap">{entry.actionTaken}</td>
+                                  <td className="border border-[#E2E8F0] px-2.5 py-2.5">{entry.employeeName || user?.name || 'Employee'}</td>
+                                  <td className="border border-[#E2E8F0] px-2.5 py-2.5">{formatHoursMinutes(Number(entry.hours) || 0)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
                           </table>
                         </div>
                       ) : (
@@ -2439,6 +2528,37 @@ const EmployeeDashboard: React.FC = () => {
                       <td className="border border-[#E2E8F0] px-2.5 py-2.5">
                         {weekMark !== undefined ? (
                           <span className="font-bold text-red-600">{weekMark}</span>
+                        ) : pendingSelfMark?.weekStart === getWeekStartDate(week.periodStart) ? (
+                          <div className="space-y-1.5">
+                            <p className="text-xs font-bold text-slate-800">
+                              Confirm self-mark <span className="text-red-600">{pendingSelfMark.rating}/10</span> (locked once submitted)
+                            </p>
+                            <input
+                              type="text"
+                              placeholder="Optional comment"
+                              value={selfRatingComment}
+                              onChange={event => setSelfRatingComment(event.target.value)}
+                              className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                            />
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                disabled={savingSelfRating}
+                                onClick={() => void handleSubmitSelfRating(pendingSelfMark.rating, pendingSelfMark.weekStart, selfRatingComment)}
+                                className="rounded bg-[#2563EB] px-2.5 py-1 text-xs font-bold text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+                              >
+                                {savingSelfRating ? 'Saving...' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingSelfRating}
+                                onClick={() => setPendingSelfMark(null)}
+                                className="rounded border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-700"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
                         ) : (
                           <select
                             aria-label={`Self mark for week ${index + 1}`}
@@ -2446,7 +2566,7 @@ const EmployeeDashboard: React.FC = () => {
                             disabled={savingSelfRating}
                             onChange={event => {
                               const rating = Number(event.target.value);
-                              if (rating) void handleSubmitSelfRating(rating, getWeekStartDate(week.periodStart));
+                              if (rating) setPendingSelfMark({ weekStart: getWeekStartDate(week.periodStart), rating });
                             }}
                             className="w-14 border-0 bg-transparent px-0 text-sm font-bold text-red-600 focus:outline-none"
                           >

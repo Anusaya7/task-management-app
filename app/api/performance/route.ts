@@ -10,6 +10,7 @@ import PrivateRating from '@/models/PrivateRating'
 import PerformanceMark from '@/models/PerformanceMark'
 import DailyEntry from '@/models/DailyEntry'
 import { getAuthUser, getTodayKolkata } from '@/lib/auth'
+import { normalizeEmployeeStatus } from '@/lib/employeeStatus'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,7 +39,8 @@ export async function GET(req: Request) {
       if (reqEmpId) {
         employees = await Employee.find({ _id: reqEmpId })
       } else {
-        employees = await Employee.find({ role: 'Employee' })
+        employees = (await Employee.find({ role: 'Employee' }))
+          .filter(emp => normalizeEmployeeStatus(emp.status) !== 'Inactive')
       }
     } else if (user.role === 'Project Head') {
       const allowed = user.assignedEmployees || []
@@ -46,7 +48,12 @@ export async function GET(req: Request) {
       if (reqProjectId && !allowedProjects.includes(reqProjectId)) {
         return NextResponse.json({ error: 'Forbidden: Project outside assigned scope' }, { status: 403 })
       }
-      employees = await Employee.find({ _id: { $in: allowed } })
+      if (reqEmpId && !allowed.includes(reqEmpId)) {
+        return NextResponse.json({ error: 'Forbidden: Employee outside assigned scope' }, { status: 403 })
+      }
+      const queryIds = reqEmpId ? [reqEmpId] : allowed
+      employees = (await Employee.find({ _id: { $in: queryIds } }))
+        .filter(emp => normalizeEmployeeStatus(emp.status) !== 'Inactive')
     } else {
       // Employee role: strictly self only
       if (reqEmpId && reqEmpId !== user._id.toString()) {
@@ -208,16 +215,8 @@ export async function GET(req: Request) {
         .map(([periodStart, item]) => {
           const periodEndDate = new Date(`${periodStart}T00:00:00.000Z`)
           periodEndDate.setUTCDate(periodEndDate.getUTCDate() + 6)
-          const effectiveWeekEnd = periodEndDate.toISOString().slice(0, 10) < today
-            ? periodEndDate.toISOString().slice(0, 10)
-            : today
-          let freeHours = 0
-          for (let date = new Date(`${periodStart}T00:00:00.000Z`); date.toISOString().slice(0, 10) <= effectiveWeekEnd; date.setUTCDate(date.getUTCDate() + 1)) {
-            const day = date.getUTCDay()
-            if (day === 0 || day === 6) continue
-            const dateKey = date.toISOString().slice(0, 10)
-            freeHours += Math.max(0, 8 - (item.hoursByDate[dateKey] || 0))
-          }
+          // Standard working week = 40 hours (5 working days x 8 hours), so Free hours = 40 - logged hours
+          const freeHours = Math.max(0, 40 - item.hoursLogged)
           return {
             periodStart,
             periodEnd: periodEndDate.toISOString().slice(0, 10),
@@ -232,8 +231,8 @@ export async function GET(req: Request) {
         })
 
       // Helper function for metric calculation
-      const calcMetrics = (startDateStr: string, endDateStr: string) => {
-        const effectiveEnd = endDateStr < today ? endDateStr : today
+      const calcMetrics = (startDateStr: string, endDateStr: string, useFullPeriodWeekdays = false) => {
+        const effectiveEnd = useFullPeriodWeekdays ? endDateStr : (endDateStr < today ? endDateStr : today)
         const hoursByDate: Record<string, number> = {}
         const entriesByDate: Record<string, typeof dailyEntries> = {}
 
@@ -247,7 +246,6 @@ export async function GET(req: Request) {
 
         const workDates = Object.keys(entriesByDate).sort((a, b) => b.localeCompare(a))
         let totalWorkHours = 0
-        let totalFreeHours = 0
         const dayWise: Array<{
           date: string
           tasks: string[]
@@ -303,16 +301,17 @@ export async function GET(req: Request) {
           })
         }
 
+        let weekdayCount = 0
         const workingDate = new Date(`${startDateStr}T00:00:00.000Z`)
         const rangeEndDate = new Date(`${effectiveEnd}T00:00:00.000Z`)
         while (workingDate <= rangeEndDate) {
           const weekday = workingDate.getUTCDay()
           if (weekday !== 0 && weekday !== 6) {
-            const dateKey = workingDate.toISOString().slice(0, 10)
-            totalFreeHours += Math.max(0, 8 - (hoursByDate[dateKey] || 0))
+            weekdayCount++
           }
           workingDate.setUTCDate(workingDate.getUTCDate() + 1)
         }
+        const totalFreeHours = Math.max(0, weekdayCount * 8 - totalWorkHours)
 
         const rangeEntries = dailyEntries.filter(e => e.date >= startDateStr && e.date <= effectiveEnd)
         const taskIds = new Set(
@@ -342,10 +341,11 @@ export async function GET(req: Request) {
         }
       }
 
-      const weeklyMetrics = calcMetrics(weekStartStr, weekEndStr)
+      const weeklyMetrics = calcMetrics(weekStartStr, weekEndStr, true)
       const monthlyMetrics = calcMetrics(monthStartStr, monthEndStr)
       const yearlyMetrics = calcMetrics(yearStartStr, yearEndStr)
-      const customMetrics = calcMetrics(customStartStr, customEndStr)
+      const hasExplicitRange = Boolean(reqStartDate && reqEndDate)
+      const customMetrics = calcMetrics(customStartStr, customEndStr, hasExplicitRange)
       const weeklyMarkQuery: Record<string, unknown> = {
         employeeId: empIdStr,
         periodStart: markWeekStart

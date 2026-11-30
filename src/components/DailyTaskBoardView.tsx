@@ -21,6 +21,7 @@ interface RowEdit {
   comment: string;
   hours: string;
   flagged: boolean;
+  flagComment?: string;
 }
 
 export const taskKey = (task: { id?: string; _id?: string }): string =>
@@ -82,35 +83,12 @@ export default function DailyTaskBoardView({
   const [selectedTaskToAdd, setSelectedTaskToAdd] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Sync initialCartIds if updated externally
+  // Sync initialCartIds when updated externally (avoid overwriting user changes unnecessarily)
+  const initialCartSignature = initialCartIds.join(',');
   useEffect(() => {
-    if (initialCartIds && initialCartIds.length > 0) {
-      setBoardTaskIds(prev => {
-        const set = new Set([...prev, ...initialCartIds]);
-        return Array.from(set);
-      });
-    }
-  }, [initialCartIds]);
-
-  // If board is empty, auto-populate with assigned / active tasks so the table isn't blank
-  useEffect(() => {
-    if (boardTaskIds.length === 0 && tasks.length > 0) {
-      // Find tasks assigned to this user or non-completed tasks
-      const myActive = tasks.filter(t => {
-        if (t.status === 'Completed') return false;
-        const assignees = (t.assignedEmployeeIds || []).map(String);
-        return assignees.includes(signedInUserId) || t.projectHeadId === signedInUserId;
-      });
-
-      const fallback = myActive.length > 0 ? myActive : tasks.filter(t => t.status !== 'Completed');
-      const defaults = fallback.slice(0, 3).map(taskKey);
-
-      if (defaults.length > 0) {
-        setBoardTaskIds(defaults);
-        if (onCartChange) onCartChange(defaults);
-      }
-    }
-  }, [tasks, boardTaskIds.length, signedInUserId, onCartChange]);
+    setBoardTaskIds(initialCartIds);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialCartSignature]);
 
   // Tasks currently on board
   const boardTasks = useMemo(() => {
@@ -171,7 +149,8 @@ export default function DailyTaskBoardView({
       [taskId]: {
         comment,
         hours: prev[taskId]?.hours || '',
-        flagged: prev[taskId]?.flagged || false
+        flagged: prev[taskId]?.flagged || false,
+        flagComment: prev[taskId]?.flagComment || ''
       }
     }));
     setErrorMessage(null);
@@ -183,7 +162,8 @@ export default function DailyTaskBoardView({
       [taskId]: {
         comment: prev[taskId]?.comment || '',
         hours,
-        flagged: prev[taskId]?.flagged || false
+        flagged: prev[taskId]?.flagged || false,
+        flagComment: prev[taskId]?.flagComment || ''
       }
     }));
     setErrorMessage(null);
@@ -195,7 +175,20 @@ export default function DailyTaskBoardView({
       [taskId]: {
         comment: prev[taskId]?.comment || '',
         hours: prev[taskId]?.hours || '',
-        flagged
+        flagged,
+        flagComment: flagged ? (prev[taskId]?.flagComment || '') : ''
+      }
+    }));
+  };
+
+  const handleUpdateFlagComment = (taskId: string, flagComment: string) => {
+    setBoardEdits(prev => ({
+      ...prev,
+      [taskId]: {
+        comment: prev[taskId]?.comment || '',
+        hours: prev[taskId]?.hours || '',
+        flagged: true,
+        flagComment
       }
     }));
   };
@@ -225,14 +218,15 @@ export default function DailyTaskBoardView({
     // Find entries with inputs
     const prepared = boardTasks.map(task => {
       const id = taskKey(task);
-      const edit = boardEdits[id] || { comment: '', hours: '', flagged: false };
+      const edit = boardEdits[id] || { comment: '', hours: '', flagged: false, flagComment: '' };
       const parsedHours = parseClockTimeInput(edit.hours);
       return {
         task,
         id,
         comment: (edit.comment || '').trim(),
         hours: parsedHours.ok ? parsedHours.hours : 0,
-        flagged: Boolean(edit.flagged)
+        flagged: Boolean(edit.flagged),
+        flagComment: edit.flagged ? (edit.flagComment || '').trim() : ''
       };
     });
 
@@ -268,6 +262,7 @@ export default function DailyTaskBoardView({
         date: todayStr,
         hours: p.hours,
         flagged: p.flagged,
+        flagComment: p.flagComment,
         status: 'In Progress'
       }));
 
@@ -289,7 +284,7 @@ export default function DailyTaskBoardView({
       setBoardEdits(prev => {
         const next = { ...prev };
         prepared.forEach(p => {
-          next[p.id] = { comment: '', hours: '', flagged: false };
+          next[p.id] = { comment: '', hours: '', flagged: false, flagComment: '' };
         });
         return next;
       });
@@ -394,24 +389,35 @@ export default function DailyTaskBoardView({
                     return timeA - timeB;
                   });
 
-                // Build prior comment items
-                const priorComments = history.length > 0
-                  ? history.map((entry, idx) => ({
-                      key: entry.id || entry._id || `${entry.date}-${idx}`,
-                      numLabel: `Comment-${String(idx + 1).padStart(2, '0')}`,
-                      dateLabel: formatCommentDate(entry.date, entry.createdAt),
-                      authorLabel: entry.employeeName || 'Staff',
-                      commentText: entry.actionTaken || '',
-                      hours: Number(entry.hours) || 0
-                    }))
-                  : (task.comments || []).slice(-4).map((c, idx) => ({
-                      key: c.id || String(idx),
-                      numLabel: `Comment-${String(idx + 1).padStart(2, '0')}`,
-                      dateLabel: formatCommentDate(c.timestamp),
-                      authorLabel: c.userName || c.role || 'Staff',
-                      commentText: c.content || '',
-                      hours: 0
-                    }));
+                // Build prior comment items combining initial/task comments + dated daily logs
+                const entryCommentKeys = new Set(
+                  history.map(entry => `${(entry.actionTaken || '').trim().toLowerCase()}`)
+                );
+                const taskInitialComments = (task.comments || [])
+                  .filter(c => (c.content || '').trim() && !entryCommentKeys.has((c.content || '').trim().toLowerCase()))
+                  .map((c, idx) => ({
+                    key: `task-comment-${c.id || idx}`,
+                    sortTime: c.timestamp ? new Date(c.timestamp).getTime() : 0,
+                    dateLabel: formatCommentDate(c.timestamp),
+                    authorLabel: c.userName || c.role || 'Staff',
+                    commentText: c.content || '',
+                    hours: 0
+                  }));
+                const entryComments = history.map((entry, idx) => ({
+                  key: entry.id || entry._id || `${entry.date}-${idx}`,
+                  sortTime: entry.createdAt ? new Date(entry.createdAt).getTime() : (entry.date ? new Date(entry.date).getTime() : 0),
+                  dateLabel: formatCommentDate(entry.date, entry.createdAt),
+                  authorLabel: entry.employeeName || 'Staff',
+                  commentText: entry.actionTaken || '',
+                  hours: Number(entry.hours) || 0
+                }));
+                const priorComments = [...taskInitialComments, ...entryComments]
+                  .sort((a, b) => a.sortTime - b.sortTime)
+                  .slice(-8)
+                  .map((item, idx) => ({
+                    ...item,
+                    numLabel: `Comment-${String(idx + 1).padStart(2, '0')}`
+                  }));
 
                 const todayNumLabel = `Comment-${String(priorComments.length + 1).padStart(2, '0')}`;
 
@@ -426,16 +432,14 @@ export default function DailyTaskBoardView({
                         <p className="font-bold text-[#0F172A] text-xs sm:text-sm leading-tight">
                           {task.projectName || 'Project'}/{task.title}
                         </p>
-                        {boardTasks.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveTaskFromBoard(id)}
-                            title="Remove task from board"
-                            className="text-slate-400 hover:text-rose-600 transition p-0.5 rounded"
-                          >
-                            <X size={12} />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveTaskFromBoard(id)}
+                          title="Remove task from board"
+                          className="text-slate-400 hover:text-rose-600 transition p-0.5 rounded"
+                        >
+                          <X size={12} />
+                        </button>
                       </div>
 
                       {/* Subtasks */}
@@ -524,7 +528,7 @@ export default function DailyTaskBoardView({
 
                     {/* Column 4: Flag */}
                     <td className="px-2 py-2.5 align-top text-center">
-                      <div className="flex items-center justify-center pt-1 min-h-[26px]">
+                      <div className="flex flex-col items-center justify-center gap-1.5 pt-1 min-h-[26px]">
                         <input
                           type="checkbox"
                           checked={Boolean(edit.flagged)}
@@ -532,6 +536,16 @@ export default function DailyTaskBoardView({
                           className="h-4 w-4 rounded border-2 border-red-500 accent-red-600 cursor-pointer focus:ring-0"
                           title="Tick if input / intervention is needed from Director"
                         />
+                        {edit.flagged && (
+                          <input
+                            type="text"
+                            placeholder="Flag note (optional)"
+                            aria-label={`Flag note for ${task.title}`}
+                            value={edit.flagComment || ''}
+                            onChange={e => handleUpdateFlagComment(id, e.target.value)}
+                            className="w-28 rounded border border-red-200 bg-red-50/60 px-1.5 py-0.5 text-[11px] text-red-700 placeholder:text-red-300 focus:border-red-500 focus:outline-none"
+                          />
+                        )}
                       </div>
                     </td>
                   </tr>

@@ -4,6 +4,7 @@ import Reminder from '@/models/Reminder'
 import Task from '@/models/Task'
 import Employee from '@/models/Employee'
 import { getAuthUser, getTodayKolkata } from '@/lib/auth'
+import { normalizeEmployeeStatus } from '@/lib/employeeStatus'
 
 export async function GET(req: Request) {
   try {
@@ -57,11 +58,18 @@ export async function POST(req: Request) {
     let targetEmpName = `${user.firstName} ${user.lastName}`
 
     if (user.role !== 'Employee' && employeeId) {
-      const emp = await Employee.findById(employeeId)
-      if (emp) {
-        targetEmpId = emp._id.toString()
-        targetEmpName = `${emp.firstName} ${emp.lastName}`
+      if (user.role === 'Project Head') {
+        const allowed = [...(user.assignedEmployees || []), user._id.toString()]
+        if (!allowed.includes(String(employeeId))) {
+          return NextResponse.json({ error: 'Forbidden: Employee outside assigned scope' }, { status: 403 })
+        }
       }
+      const emp = await Employee.findById(employeeId)
+      if (!emp || normalizeEmployeeStatus(emp.status) !== 'Active') {
+        return NextResponse.json({ error: 'Selected active employee not found' }, { status: 400 })
+      }
+      targetEmpId = emp._id.toString()
+      targetEmpName = `${emp.firstName} ${emp.lastName}`
     }
 
     // Backend enforcement of maximum 10 reminders per employee per date
@@ -84,10 +92,26 @@ export async function POST(req: Request) {
 
     if (taskId && taskId !== 'GENERAL') {
       const task = await Task.findById(taskId)
-      if (task) {
-        resolvedTaskTitle = task.title
-        resolvedTaskId = task._id.toString()
+      if (!task) {
+        return NextResponse.json({ error: 'Selected task not found' }, { status: 404 })
       }
+      if (user.role === 'Employee' && !(task.assignedEmployeeIds || []).includes(user._id.toString())) {
+        return NextResponse.json({ error: 'Forbidden: Task is not assigned to you' }, { status: 403 })
+      }
+      if (user.role === 'Project Head') {
+        const allowedEmps = user.assignedEmployees || []
+        const allowedProjs = user.assignedProjects || []
+        const inScope =
+          (task.assignedEmployeeIds || []).some(id => allowedEmps.includes(id)) ||
+          allowedProjs.includes(task.projectId) ||
+          task.projectHeadId === user._id.toString() ||
+          (task.assignedEmployeeIds || []).includes(user._id.toString())
+        if (!inScope) {
+          return NextResponse.json({ error: 'Forbidden: Task outside assigned scope' }, { status: 403 })
+        }
+      }
+      resolvedTaskTitle = task.title
+      resolvedTaskId = task._id.toString()
     }
 
     const reminder = await Reminder.create({

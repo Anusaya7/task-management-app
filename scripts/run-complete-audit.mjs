@@ -1,6 +1,7 @@
 import fs from 'fs'
 
 const BASE_URL = 'https://task-management-app-rust-six.vercel.app'
+const DEMO_PASSWORD = process.env.DEMO_PASSWORD || 'Korals-Demo-Local-2026!'
 
 const results = {
   phase1: {},
@@ -92,7 +93,7 @@ async function run() {
 
   // 1. Director valid login
   try {
-    const dir = await loginUser('director@company.com', 'password')
+    const dir = await loginUser('director@company.com', DEMO_PASSWORD)
     if (dir.status === 200 && dir.data.user?.role === 'Director' && dir.cookie) {
       directorCookie = dir.cookie
       record('phase2', 'Director Valid Login', 'PASS', `Logged in as ${dir.data.user.name} (${dir.data.user.role})`, `Status: 200, Token cookie received`)
@@ -105,7 +106,7 @@ async function run() {
 
   // 2. Project Head valid login
   try {
-    const ph = await loginUser('projecthead@company.com', 'password')
+    const ph = await loginUser('projecthead@company.com', DEMO_PASSWORD)
     if (ph.status === 200 && ph.data.user?.role === 'Project Head' && ph.cookie) {
       projectHeadCookie = ph.cookie
       record('phase2', 'Project Head Valid Login', 'PASS', `Logged in as ${ph.data.user.name} (${ph.data.user.role})`, `Status: 200, Token cookie received`)
