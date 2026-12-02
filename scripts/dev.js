@@ -6,8 +6,8 @@ const mongoose = require('mongoose')
 const ROOT = path.join(__dirname, '..')
 const DATA_DIR = path.join(ROOT, '.mongo-data')
 
-function loadEnvLocal() {
-  const envPath = path.join(ROOT, '.env.local')
+function loadEnvFile(fileName) {
+  const envPath = path.join(ROOT, fileName)
   const env = {}
   if (!fs.existsSync(envPath)) return env
   for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
@@ -18,6 +18,11 @@ function loadEnvLocal() {
     env[trimmed.slice(0, idx).trim()] = trimmed.slice(idx + 1).trim()
   }
   return env
+}
+
+function loadEnvLocal() {
+  // `.env.local` overrides `.env` when both define the same key.
+  return { ...loadEnvFile('.env'), ...loadEnvFile('.env.local') }
 }
 
 async function canConnect(uri) {
@@ -67,6 +72,7 @@ async function main() {
 
   const env = {
     ...process.env,
+    ...fileEnv,
     MONGODB_URI: mongoUri,
     JWT_SECRET: process.env.JWT_SECRET || fileEnv.JWT_SECRET || 'taskmanager_local_dev_secret_2026',
   }

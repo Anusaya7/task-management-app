@@ -1,1 +1,5 @@
-{"email":"director@company.com","password":"Korals-Demo-Local-2026!"}
+{
+  "email": "director@company.com",
+  "password": "Korals-Demo-Local-2026!",
+  "_comment": "Keep in sync with DEMO_DIRECTOR_EMAIL and DEMO_PASSWORD in .env"
+}

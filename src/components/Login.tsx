@@ -3,7 +3,6 @@
 import React, { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '../contexts/AuthContext'
-import { DEMO_PASSWORD } from '../../lib/demoAccounts'
 import {
   Mail,
   Lock,
@@ -24,6 +23,12 @@ import {
 
 type RoleChoice = 'SELECT' | 'Employee' | 'Director' | 'Project Head'
 
+type DemoAccountInfo = {
+  email: string
+  password: string
+  role: string
+}
+
 const Login: React.FC = () => {
   const [selectedRole, setSelectedRole] = useState<RoleChoice>('SELECT')
   const [email, setEmail] = useState('')
@@ -33,6 +38,7 @@ const Login: React.FC = () => {
   const [error, setError] = useState('')
   const [isInitialDirectorSetup, setIsInitialDirectorSetup] = useState(false)
   const [demoAccountsAvailable, setDemoAccountsAvailable] = useState(false)
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccountInfo[]>([])
   const [setupChecked, setSetupChecked] = useState(false)
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
@@ -48,6 +54,7 @@ const Login: React.FC = () => {
     setConfirmPassword('')
     setIsInitialDirectorSetup(false)
     setDemoAccountsAvailable(false)
+    setDemoAccounts([])
     setSetupChecked(role !== 'Director')
     if (role === 'Director') {
       try {
@@ -56,6 +63,7 @@ const Login: React.FC = () => {
         if (!response.ok) throw new Error(data.error || 'Unable to check account setup.')
         setIsInitialDirectorSetup(data.available === true)
         setDemoAccountsAvailable(data.demoAccountsAvailable === true)
+        setDemoAccounts(Array.isArray(data.demoAccounts) ? data.demoAccounts : [])
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Unable to check account setup.')
       } finally {
@@ -72,6 +80,7 @@ const Login: React.FC = () => {
     setConfirmPassword('')
     setIsInitialDirectorSetup(false)
     setDemoAccountsAvailable(false)
+    setDemoAccounts([])
     setSetupChecked(false)
   }
 
@@ -87,7 +96,17 @@ const Login: React.FC = () => {
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Unable to create local demo accounts.')
 
-      const result = await login('director@company.com', DEMO_PASSWORD)
+      const directorEmail =
+        (typeof data.directorEmail === 'string' && data.directorEmail) ||
+        demoAccounts.find((account) => account.role === 'Director')?.email
+      const directorPassword =
+        (typeof data.directorPassword === 'string' && data.directorPassword) ||
+        demoAccounts.find((account) => account.role === 'Director')?.password
+      if (!directorEmail || !directorPassword) {
+        throw new Error('Demo accounts created, but Director credentials were missing.')
+      }
+
+      const result = await login(directorEmail, directorPassword)
       if (!result.success) throw new Error(result.error || 'Demo accounts created, but Director sign-in failed.')
       router.push('/director')
     } catch (err) {
@@ -421,9 +440,15 @@ const Login: React.FC = () => {
                 {isInitialDirectorSetup && demoAccountsAvailable && (
                   <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-xs text-indigo-900">
                     <p className="font-bold">Local demo sign-in (development only)</p>
-                    <p>Director: director@company.com / {DEMO_PASSWORD}</p>
-                    <p>Project Head: projecthead@company.com / {DEMO_PASSWORD}</p>
-                    <p>Employee: employee@company.com / {DEMO_PASSWORD}</p>
+                    {demoAccounts.length > 0 ? (
+                      demoAccounts.map((account) => (
+                        <p key={account.role}>
+                          {account.role}: {account.email} / {account.password}
+                        </p>
+                      ))
+                    ) : (
+                      <p>Demo credentials are loaded from the server `.env` file.</p>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleCreateDemoAccounts()}

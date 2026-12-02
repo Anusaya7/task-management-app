@@ -3,7 +3,7 @@ import mongoose from 'mongoose'
 import connectToDatabase from '@/lib/mongodb'
 import Employee from '@/models/Employee'
 import { hashPassword } from '@/lib/auth'
-import { DEMO_PASSWORD } from '@/lib/demoAccounts'
+import { DEMO_DIRECTOR_EMAIL, DEMO_PASSWORD, getDemoAccounts } from '@/lib/demoAccounts'
 
 const SETUP_LOCK_ID = 'initial-director-account'
 const getSetupLockCollection = () =>
@@ -18,9 +18,19 @@ export async function GET() {
     ])
 
     const available = employeeCount === 0 && !setupLock
+    const demoAccountsAvailable = available && process.env.NODE_ENV === 'development'
     return NextResponse.json({
       available,
-      demoAccountsAvailable: available && process.env.NODE_ENV === 'development'
+      demoAccountsAvailable,
+      ...(demoAccountsAvailable
+        ? {
+            demoAccounts: getDemoAccounts().map(({ email, password, role }) => ({
+              email,
+              password,
+              role
+            }))
+          }
+        : {})
     })
   } catch (error) {
     console.error('Director setup status check failed:', error)
@@ -71,12 +81,25 @@ export async function POST(req: Request) {
     }
 
     if (createDemoAccounts) {
-      const passwordHash = await hashPassword(DEMO_PASSWORD)
-      await Employee.insertMany([
-        { firstName: 'Director', lastName: 'Account', email: 'director@company.com', phone: '', passwordHash, role: 'Director', status: 'Active' },
-        { firstName: 'Project', lastName: 'Head', email: 'projecthead@company.com', phone: '', passwordHash, role: 'Project Head', status: 'Active' },
-        { firstName: 'Demo', lastName: 'Employee', email: 'employee@company.com', phone: '', passwordHash, role: 'Employee', status: 'Active' }
-      ])
+      const demoAccounts = getDemoAccounts()
+      await Employee.insertMany(
+        await Promise.all(
+          demoAccounts.map(async (account) => ({
+            firstName: account.firstName,
+            lastName: account.lastName,
+            email: account.email,
+            phone: '',
+            passwordHash: await hashPassword(account.password),
+            role: account.role,
+            status: 'Active'
+          }))
+        )
+      )
+      return NextResponse.json({
+        success: true,
+        directorEmail: DEMO_DIRECTOR_EMAIL,
+        directorPassword: DEMO_PASSWORD
+      })
     } else {
       const passwordHash = await hashPassword(password)
       await Employee.create({

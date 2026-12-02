@@ -92,10 +92,15 @@ A comprehensive project management system designed for Directors, Project Heads,
    ```
 
 3. **Create environment file**
-   Create `.env` file with your MongoDB connection string:
+   Copy `.env.example` to `.env` and fill in your values:
    ```env
    MONGODB_URI=mongodb+srv://username:password@cluster.mongodb.net/database
-   PORT=5000
+   JWT_SECRET=your_jwt_secret_key
+   CRON_SECRET=your_cron_secret_key
+   DEMO_DIRECTOR_EMAIL=director@company.com
+   DEMO_PROJECT_HEAD_EMAIL=projecthead@company.com
+   DEMO_EMPLOYEE_EMAIL=employee@company.com
+   DEMO_PASSWORD=your_local_demo_password
    ```
 
 4. **Start the backend server**
@@ -112,17 +117,19 @@ npm run build
 
 ## Demo Credentials
 
+Local demo IDs and passwords live in `.env` (`DEMO_*` keys). Defaults from `.env.example`:
+
 ### Director Access
-- **Email**: director@company.com
-- **Password**: Korals-Demo-Local-2026!
+- **Email**: `DEMO_DIRECTOR_EMAIL` (default `director@company.com`)
+- **Password**: `DEMO_PASSWORD`
 
 ### Project Head Access
-- **Email**: projecthead@company.com
-- **Password**: Korals-Demo-Local-2026!
+- **Email**: `DEMO_PROJECT_HEAD_EMAIL` (default `projecthead@company.com`)
+- **Password**: `DEMO_PASSWORD`
 
 ### Employee Access
-- **Email**: employee@company.com
-- **Password**: Korals-Demo-Local-2026!
+- **Email**: `DEMO_EMPLOYEE_EMAIL` (default `employee@company.com`)
+- **Password**: `DEMO_PASSWORD`
 
 ## Project Structure
 

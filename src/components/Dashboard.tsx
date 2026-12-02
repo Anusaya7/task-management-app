@@ -1989,8 +1989,8 @@ const Dashboard: React.FC = () => {
   };
 
   return (
-    <div className={isDirector ? 'min-h-screen bg-[#E7E5E9] py-[10px]' : ''}>
-    <div className={`relative mx-auto flex min-h-[calc(100vh-20px)] font-sans text-slate-800 antialiased ${isDirector ? 'max-w-[1308px] border border-[#C7CAD0] bg-[#F1F5F9]' : `min-h-screen ${isManagementDashboard ? 'bg-[#F1F5F9]' : 'bg-[#F8FAFC]'}`}`}>
+    <div className={isDirector ? 'min-h-screen bg-[#F1F5F9]' : ''}>
+    <div className={`relative flex min-h-screen w-full font-sans text-slate-800 antialiased ${isDirector ? 'bg-[#F1F5F9]' : `min-h-screen ${isManagementDashboard ? 'bg-[#F1F5F9]' : 'bg-[#F8FAFC]'}`}`}>
       {/* Grouped Left Sidebar */}
       <Sidebar
         activeTab={activeTab}
@@ -2002,7 +2002,7 @@ const Dashboard: React.FC = () => {
       />
 
       {/* Main Workspace */}
-      <div className={`flex min-w-0 w-full flex-1 flex-col pt-20 px-4 pb-12 ${isDirector ? 'md:pt-5' : 'md:pt-6'} ${isProjectHead ? 'md:ml-[266px]' : 'md:ml-64'} transition-all ${isManagementDashboard ? 'md:px-6' : 'md:px-8'}`}>
+      <div className={`flex min-w-0 w-full flex-1 flex-col pt-20 px-4 pb-12 ${isDirector ? 'md:pt-5' : 'md:pt-6'} ${isProjectHead ? 'md:ml-[266px]' : 'md:ml-64'} transition-all ${isManagementDashboard ? 'md:px-5 lg:px-6' : 'md:px-8'}`}>
 
         {/* Sticky Corporate Top Header */}
         <div className={`flex flex-col justify-between gap-4 rounded-[14px] border border-[#E2E8F0] bg-white p-4 shadow-xs md:flex-row md:items-center md:px-6 ${isManagementDashboard ? 'mb-5 md:min-h-[84px]' : 'mb-6 md:py-4'}`}>

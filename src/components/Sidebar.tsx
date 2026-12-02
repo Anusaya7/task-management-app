@@ -221,12 +221,6 @@ const Sidebar: React.FC<SidebarProps> = ({
       {/* Desktop Fixed Sidebar */}
       <div
         className={`hidden md:flex ${isDirector ? 'w-64' : 'w-[266px]'} h-screen fixed left-0 top-0 z-20 shadow-xl border-r border-slate-800 flex-col`}
-        style={isDirector ? {
-          left: 'max(0px, calc((100vw - 1308px) / 2))',
-          top: 10,
-          bottom: 10,
-          height: 'auto'
-        } : undefined}
       >
         {navContent}
       </div>

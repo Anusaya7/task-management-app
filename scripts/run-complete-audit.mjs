@@ -1,7 +1,32 @@
 import fs from 'fs'
+import path from 'path'
+import { fileURLToPath } from 'url'
 
-const BASE_URL = 'https://task-management-app-rust-six.vercel.app'
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = path.join(__dirname, '..')
+
+function loadEnvFile(fileName) {
+  const envPath = path.join(ROOT, fileName)
+  if (!fs.existsSync(envPath)) return
+  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const idx = trimmed.indexOf('=')
+    if (idx === -1) continue
+    const key = trimmed.slice(0, idx).trim()
+    const value = trimmed.slice(idx + 1).trim()
+    if (!(key in process.env)) process.env[key] = value
+  }
+}
+
+loadEnvFile('.env')
+loadEnvFile('.env.local')
+
+const BASE_URL = process.env.AUDIT_BASE_URL || 'https://task-management-app-rust-six.vercel.app'
 const DEMO_PASSWORD = process.env.DEMO_PASSWORD || 'Korals-Demo-Local-2026!'
+const DEMO_DIRECTOR_EMAIL = process.env.DEMO_DIRECTOR_EMAIL || 'director@company.com'
+const DEMO_PROJECT_HEAD_EMAIL = process.env.DEMO_PROJECT_HEAD_EMAIL || 'projecthead@company.com'
+const DEMO_EMPLOYEE_EMAIL = process.env.DEMO_EMPLOYEE_EMAIL || 'employee@company.com'
 
 const results = {
   phase1: {},
@@ -93,7 +118,7 @@ async function run() {
 
   // 1. Director valid login
   try {
-    const dir = await loginUser('director@company.com', DEMO_PASSWORD)
+    const dir = await loginUser(DEMO_DIRECTOR_EMAIL, DEMO_PASSWORD)
     if (dir.status === 200 && dir.data.user?.role === 'Director' && dir.cookie) {
       directorCookie = dir.cookie
       record('phase2', 'Director Valid Login', 'PASS', `Logged in as ${dir.data.user.name} (${dir.data.user.role})`, `Status: 200, Token cookie received`)
@@ -106,7 +131,7 @@ async function run() {
 
   // 2. Project Head valid login
   try {
-    const ph = await loginUser('projecthead@company.com', DEMO_PASSWORD)
+    const ph = await loginUser(DEMO_PROJECT_HEAD_EMAIL, DEMO_PASSWORD)
     if (ph.status === 200 && ph.data.user?.role === 'Project Head' && ph.cookie) {
       projectHeadCookie = ph.cookie
       record('phase2', 'Project Head Valid Login', 'PASS', `Logged in as ${ph.data.user.name} (${ph.data.user.role})`, `Status: 200, Token cookie received`)
@@ -119,7 +144,7 @@ async function run() {
 
   // 3. Employee valid login
   try {
-    const emp = await loginUser('ganesh@company.com', 'password')
+    const emp = await loginUser(DEMO_EMPLOYEE_EMAIL, DEMO_PASSWORD)
     if (emp.status === 200 && emp.data.user?.role === 'Employee' && emp.cookie) {
       employeeCookie = emp.cookie
       record('phase2', 'Employee Valid Login', 'PASS', `Logged in as ${emp.data.user.name} (${emp.data.user.role})`, `Status: 200, Token cookie received`)
@@ -132,7 +157,7 @@ async function run() {
 
   // 4. Invalid Password rejection
   try {
-    const invalid = await loginUser('director@company.com', 'wrongpassword123')
+    const invalid = await loginUser(DEMO_DIRECTOR_EMAIL, 'wrongpassword123')
     if (invalid.status === 401) {
       record('phase2', 'Invalid Password Handling', 'PASS', 'Correctly rejected invalid password with HTTP 401', JSON.stringify(invalid.data))
     } else {
